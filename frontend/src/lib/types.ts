@@ -1,0 +1,381 @@
+export type Channel = "telegram" | "instagram_reels" | "blog" | "youtube";
+export type CategorySlug = "ai" | "academic";
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Keyword {
+  id: string;
+  category_id: string;
+  keyword: string;
+  language: string;
+  target_source: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Course {
+  id: string;
+  department: string;
+  title: string;
+  description: string | null;
+  url: string | null;
+  course_type: string;
+  category_id: string | null;
+  related_keywords: string[];
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Workflow {
+  id: string;
+  workflow_type: string;
+  discovery_cycle_id: string | null;
+  status: string;
+  progress: number;
+  started_at: string | null;
+  completed_at: string | null;
+  error_message: string | null;
+  extra_metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Cycle {
+  id: string;
+  status: string;
+  target_ai_count: number;
+  target_academic_count: number;
+  started_at: string | null;
+  completed_at: string | null;
+  error_message: string | null;
+  extra_metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TopicSource {
+  id: string;
+  url: string;
+  title: string | null;
+  snippet: string | null;
+  provider: string;
+  source_metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Topic {
+  id: string;
+  discovery_cycle_id: string;
+  category_id: string;
+  category_slug: string;
+  category_name: string;
+  title: string;
+  normalized_title: string;
+  description: string | null;
+  original_keyword: string | null;
+  scores: Record<string, number>;
+  overall_score: number;
+  recommendation_reason: string | null;
+  content_angle: string | null;
+  long_form_suitability: string;
+  long_form_score: number;
+  status: string;
+  source_metadata: Record<string, unknown>;
+  sources: TopicSource[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CategoryProgress {
+  slug: string;
+  name: string;
+  category_id: string | null;
+  target: number;
+  discovered: number;
+  shortage: number;
+}
+
+export interface DiscoveryProgress {
+  cycle_id: string;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  error_message: string | null;
+  categories: CategoryProgress[];
+  total_discovered: number;
+  total_target: number;
+  workflow: Workflow | null;
+}
+
+export interface ApprovalRead {
+  topic_id: string;
+  topic_title: string;
+  category_slug: string;
+  decision: string;
+  reviewer_id: string;
+  review_note: string | null;
+  reviewed_at: string;
+}
+
+export interface ApprovalStatus {
+  cycle_id: string;
+  required: Record<string, number>;
+  approved: Record<string, number>;
+  rejected: Record<string, number>;
+  needs_review: Record<string, number>;
+  pending: Record<string, number>;
+  total_approved: number;
+  is_complete: boolean;
+  approvals: ApprovalRead[];
+}
+
+export interface ApprovalValidation {
+  valid: boolean;
+  required: Record<string, number>;
+  approved: Record<string, number>;
+  total_approved: number;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface SelectedTopic {
+  id: string;
+  title: string;
+  category_id: string;
+  category_slug: string;
+  overall_score: number;
+  long_form_suitability: string;
+  status: string;
+}
+
+export interface Selection {
+  cycle_id: string;
+  selection_type: "reels" | "long_form";
+  submitted: boolean;
+  required: Record<string, number>;
+  selected: Record<string, number>;
+  total_selected: number;
+  topics: SelectedTopic[];
+  selected_at: string | null;
+}
+
+export interface SelectionValidation {
+  selection_type: string;
+  valid: boolean;
+  submitted: boolean;
+  required: Record<string, number>;
+  selected: Record<string, number>;
+  total_selected: number;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface CitedStatement {
+  statement: string;
+  source_indexes: number[];
+  value?: string | null;
+}
+
+export interface ResearchBrief {
+  id: string;
+  topic_id: string;
+  topic_title: string;
+  category_slug: string;
+  research_run_id: string;
+  version: number;
+  summary: string;
+  why_matters: string | null;
+  key_facts: CitedStatement[];
+  claims: CitedStatement[];
+  evidence: CitedStatement[];
+  examples: string[];
+  statistics: CitedStatement[];
+  audience_questions: string[];
+  content_angle: string | null;
+  course_reference: Record<string, unknown> | null;
+  sources: Array<Record<string, unknown>>;
+  structured_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResearchTopicStatus {
+  topic_id: string;
+  topic_title: string;
+  category_slug: string;
+  status: string;
+  brief_version: number | null;
+  source_count: number;
+  error_message: string | null;
+}
+
+export interface ResearchProgress {
+  cycle_id: string;
+  total_approved: number;
+  completed: number;
+  partial: number;
+  failed: number;
+  pending: number;
+  topics: ResearchTopicStatus[];
+  workflow: Workflow | null;
+}
+
+export interface QualityCheck {
+  id: string;
+  content_item_id: string;
+  status: string;
+  checks: Array<{ id: string; label: string; status: string; details: string | null }>;
+  explanation: string | null;
+  suggested_corrections: string[];
+  created_at: string;
+}
+
+export interface ContentItem {
+  id: string;
+  content_package_id: string;
+  discovery_cycle_id: string;
+  topic_id: string;
+  topic_title: string;
+  category_slug: string;
+  category_name: string;
+  channel: Channel;
+  status: string;
+  title: string | null;
+  body: string;
+  structured_output: Record<string, unknown>;
+  prompt_name: string;
+  prompt_version: number;
+  generation_model: string | null;
+  generation_provider: string | null;
+  token_usage: Record<string, number>;
+  content_hash: string;
+  research_brief_id: string | null;
+  research_brief_version: number | null;
+  reviewed_by: string | null;
+  review_note: string | null;
+  reviewed_at: string | null;
+  error_message: string | null;
+  latest_quality: QualityCheck | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContentPackage {
+  id: string;
+  topic_id: string;
+  topic_title: string;
+  category_slug: string;
+  research_brief_id: string | null;
+  research_brief_version: number | null;
+  status: string;
+  channels: Channel[];
+  item_statuses: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelProgress {
+  expected: number;
+  total: number;
+  ready: number;
+  by_status: Record<string, number>;
+}
+
+export interface ContentProgress {
+  cycle_id: string;
+  expected_total: number;
+  generated_total: number;
+  ready_total: number;
+  failed_total: number;
+  expected_by_channel: Record<string, number>;
+  totals: Record<string, number>;
+  by_channel: Record<string, ChannelProgress>;
+  is_complete: boolean;
+  workflow: Workflow | null;
+}
+
+export interface QualitySummary {
+  cycle_id: string;
+  items: number;
+  checks: number;
+  passed: number;
+  failed: number;
+  not_checked: number;
+  dimension_failures: Record<string, number>;
+}
+
+export interface DashboardPipeline {
+  discovery_total: number;
+  discovery_expected: number;
+  approved: Record<string, number>;
+  approval_expected: Record<string, number>;
+  reels: Record<string, number>;
+  reels_expected: Record<string, number>;
+  long_form: Record<string, number>;
+  long_form_expected: Record<string, number>;
+  research_completed: number;
+  research_expected: number;
+}
+
+export interface Dashboard {
+  cycle_id: string;
+  cycle_status: string;
+  pipeline: DashboardPipeline;
+  content_totals: Record<string, number>;
+  content_by_channel: Record<string, ChannelProgress>;
+  quality: QualitySummary;
+  workflows: Workflow[];
+}
+
+export interface PromptFile {
+  path: string;
+  checksum: string;
+  characters: number;
+}
+
+export interface WriterConfig {
+  prompt_name: string;
+  channel: Channel;
+  category: CategorySlug | null;
+  prompt_version: number;
+  provider: string;
+  model: string;
+  temperature: number;
+  max_output_tokens: number;
+  prompt_files: PromptFile[];
+}
+
+export interface WriterConfigPage {
+  provider: string;
+  model: string;
+  shared_prompt_files: PromptFile[];
+  writers: WriterConfig[];
+}
+
+export interface WorkflowStartResponse {
+  workflow_id: string | null;
+  status: string;
+}
+
+export interface ApiErrorBody {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}

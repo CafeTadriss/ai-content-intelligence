@@ -1,0 +1,571 @@
+"""Content generation orchestration.
+
+The service derives every generation task from persisted editorial state. API
+callers cannot ask for an arbitrary number of items: every approved topic gets
+one Telegram item, every submitted Reels selection gets one Reels script, and
+the single submitted Long-form selection produces both Blog and YouTube items.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.errors import BusinessRuleError, NotFoundError
+from app.domain.rules import (
+    APPROVAL_TARGET_ACADEMIC,
+    APPROVAL_TARGET_AI,
+    EXPECTED_BLOG_ITEMS,
+    EXPECTED_REELS_ITEMS,
+    EXPECTED_TELEGRAM_ITEMS,
+    EXPECTED_TOTAL_CONTENT_ITEMS,
+    EXPECTED_YOUTUBE_ITEMS,
+    LONG_FORM_TARGET_ACADEMIC,
+    LONG_FORM_TARGET_AI,
+    REELS_TARGET_ACADEMIC,
+    REELS_TARGET_AI,
+)
+from app.models.content import ContentItem, ContentPackage
+from app.models.discovery import Topic
+from app.models.enums import (
+    ContentChannel,
+    ContentItemStatus,
+    ContentPackageStatus,
+    SelectionType,
+    WorkflowStatus,
+)
+from app.models.research import ResearchBrief
+from app.models.workflow import LLMUsage, WorkflowRun
+from app.providers.llm.base import LLMProvider
+from app.repositories.content import ContentRepository
+from app.repositories.discovery import TopicRepository, WorkflowRunRepository
+from app.repositories.editorial import ContentSelectionRepository
+from app.repositories.research import ResearchRepository
+from app.writers import build_writer
+from app.writers.base.context import BriefContext, WriterContext, WriterResult
+
+logger = logging.getLogger(__name__)
+
+TERMINAL_ITEM_STATUSES = {
+    ContentItemStatus.GENERATED.value,
+    ContentItemStatus.QUALITY_CHECK.value,
+    ContentItemStatus.REVIEW.value,
+    ContentItemStatus.APPROVED.value,
+}
+
+READY_ITEM_STATUSES = TERMINAL_ITEM_STATUSES
+
+
+def refresh_package_statuses(db: Session, cycle_id: uuid.UUID) -> None:
+    """Recompute stored package statuses from the current item rows."""
+
+    content = ContentRepository(db)
+    packages = content.list_packages(cycle_id)
+    expected_channels: dict[uuid.UUID, set[str]] = defaultdict(set)
+    for item in content.list_cycle_items(cycle_id):
+        expected_channels[item.topic_id].add(item.channel)
+
+    for package in packages:
+        items = package.items
+        channels = expected_channels.get(package.topic_id, set())
+        statuses = {item.channel: item.status for item in items}
+        if not items:
+            package.status = ContentPackageStatus.PENDING.value
+            continue
+
+        failed = any(
+            status in {ContentItemStatus.FAILED.value, ContentItemStatus.REJECTED.value} for status in statuses.values()
+        ) or len(statuses) < len(channels)
+        ready = sum(1 for status in statuses.values() if status in READY_ITEM_STATUSES)
+        if failed:
+            package.status = ContentPackageStatus.PARTIAL.value
+        elif ready == len(channels):
+            package.status = ContentPackageStatus.COMPLETED.value
+        else:
+            package.status = ContentPackageStatus.IN_PROGRESS.value
+
+
+@dataclass
+class ContentTask:
+    topic: Topic
+    channel: ContentChannel
+    brief: ResearchBrief
+
+
+@dataclass
+class GenerationItemResult:
+    topic_id: uuid.UUID
+    topic_title: str
+    channel: str
+    category_slug: str
+    status: str
+    item_id: uuid.UUID | None = None
+    prompt_version: int | None = None
+    error: str | None = None
+
+
+@dataclass
+class ContentCycleResult:
+    cycle_id: uuid.UUID
+    status: str
+    results: list[GenerationItemResult] = field(default_factory=list)
+
+    @property
+    def counts(self) -> dict[str, int]:
+        counter = Counter(result.status for result in self.results)
+        by_channel: dict[str, dict[str, int]] = defaultdict(dict)
+        for result in self.results:
+            by_channel.setdefault(result.channel, {}).setdefault(result.status, 0)
+            by_channel[result.channel][result.status] += 1
+        return {
+            "generated": counter.get("generated", 0),
+            "skipped": counter.get("skipped", 0),
+            "failed": counter.get("failed", 0),
+            "total": len(self.results),
+            "telegram": sum(1 for result in self.results if result.channel == ContentChannel.TELEGRAM.value),
+            "reels": sum(1 for result in self.results if result.channel == ContentChannel.INSTAGRAM_REELS.value),
+            "blog": sum(1 for result in self.results if result.channel == ContentChannel.BLOG.value),
+            "youtube": sum(1 for result in self.results if result.channel == ContentChannel.YOUTUBE.value),
+        }
+
+
+class ContentGenerationService:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        llm_provider: LLMProvider,
+        settings: Settings | None = None,
+    ) -> None:
+        self.db = db
+        self.settings = settings or get_settings()
+        self.llm_provider = llm_provider
+        self.topics = TopicRepository(db)
+        self.research = ResearchRepository(db)
+        self.selections = ContentSelectionRepository(db)
+        self.content = ContentRepository(db)
+        self.workflows = WorkflowRunRepository(db)
+
+    # -------------------------------------------------------------- planning
+
+    def build_plan(self, cycle_id: uuid.UUID) -> list[ContentTask]:
+        approved = self.topics.list_approved(cycle_id)
+        if not approved:
+            raise BusinessRuleError("No approved topics are available for content generation.")
+
+        approved_counts = Counter(topic.category.slug if topic.category else "unknown" for topic in approved)
+        if (
+            approved_counts.get("ai", 0) != APPROVAL_TARGET_AI
+            or approved_counts.get("academic", 0) != APPROVAL_TARGET_ACADEMIC
+        ):
+            raise BusinessRuleError(
+                "Content generation requires exactly 15 approved AI and 15 approved Academic topics",
+                details={"approved": dict(approved_counts)},
+            )
+
+        reels_topics = self._submitted_selection_topics(
+            cycle_id,
+            SelectionType.REELS.value,
+            targets={"ai": REELS_TARGET_AI, "academic": REELS_TARGET_ACADEMIC},
+        )
+        long_form_topics = self._submitted_selection_topics(
+            cycle_id,
+            SelectionType.LONG_FORM.value,
+            targets={"ai": LONG_FORM_TARGET_AI, "academic": LONG_FORM_TARGET_ACADEMIC},
+        )
+
+        approved_by_id = {topic.id: topic for topic in approved}
+        briefs: dict[uuid.UUID, ResearchBrief] = {}
+        missing: list[str] = []
+        for topic in approved:
+            brief = self.research.latest_brief_for_topic(topic.id)
+            if brief is None:
+                missing.append(topic.title)
+            else:
+                briefs[topic.id] = brief
+        if missing:
+            raise BusinessRuleError(
+                "All 30 approved topics need a Research Brief before content generation",
+                details={"missing_count": len(missing), "missing_topics": missing[:10]},
+            )
+
+        tasks: list[ContentTask] = []
+        for topic in approved:
+            tasks.append(ContentTask(topic=topic, channel=ContentChannel.TELEGRAM, brief=briefs[topic.id]))
+
+        for topic in reels_topics:
+            if topic.id not in approved_by_id:
+                raise BusinessRuleError(f"Reels topic '{topic.title}' is not an approved topic in this cycle.")
+            tasks.append(
+                ContentTask(
+                    topic=approved_by_id[topic.id],
+                    channel=ContentChannel.INSTAGRAM_REELS,
+                    brief=briefs[topic.id],
+                )
+            )
+
+        for topic in long_form_topics:
+            if topic.id not in approved_by_id:
+                raise BusinessRuleError(f"Long-form topic '{topic.title}' is not an approved topic in this cycle.")
+            tasks.append(
+                ContentTask(
+                    topic=approved_by_id[topic.id],
+                    channel=ContentChannel.BLOG,
+                    brief=briefs[topic.id],
+                )
+            )
+            tasks.append(
+                ContentTask(topic=approved_by_id[topic.id], channel=ContentChannel.YOUTUBE, brief=briefs[topic.id])
+            )
+
+        self._validate_plan_counts(tasks)
+        return tasks
+
+    def _submitted_selection_topics(
+        self, cycle_id: uuid.UUID, selection_type: str, targets: dict[str, int]
+    ) -> list[Topic]:
+        rows = self.selections.list_for_cycle(cycle_id, selection_type)
+        if not rows or not all(row.is_submitted for row in rows):
+            raise BusinessRuleError(f"The {selection_type} selection must be submitted before content generation.")
+        counts = Counter(row.category.slug if row.category else "unknown" for row in rows)
+        for slug, target in targets.items():
+            if counts.get(slug, 0) != target:
+                raise BusinessRuleError(
+                    f"The {selection_type} selection requires exactly {target} {slug} topics.",
+                    details={"selected": dict(counts)},
+                )
+        if len(rows) != sum(targets.values()):
+            raise BusinessRuleError(
+                f"The {selection_type} selection contains an unexpected number of topics.",
+                details={"selected": len(rows), "required": sum(targets.values())},
+            )
+        return [row.topic for row in rows]
+
+    @staticmethod
+    def _validate_plan_counts(tasks: list[ContentTask]) -> None:
+        counts = Counter(task.channel.value for task in tasks)
+        expected = {
+            ContentChannel.TELEGRAM.value: EXPECTED_TELEGRAM_ITEMS,
+            ContentChannel.INSTAGRAM_REELS.value: EXPECTED_REELS_ITEMS,
+            ContentChannel.BLOG.value: EXPECTED_BLOG_ITEMS,
+            ContentChannel.YOUTUBE.value: EXPECTED_YOUTUBE_ITEMS,
+        }
+        if dict(counts) != expected or len(tasks) != EXPECTED_TOTAL_CONTENT_ITEMS:
+            raise BusinessRuleError(
+                "Derived generation plan does not match the weekly output targets.",
+                details={"derived": dict(counts), "expected": expected, "total": len(tasks)},
+            )
+
+    # ------------------------------------------------------------ execution
+
+    def ensure_cycle_content(
+        self,
+        cycle_id: uuid.UUID,
+        workflow: WorkflowRun,
+        *,
+        force: bool = False,
+    ) -> ContentCycleResult:
+        tasks = self.build_plan(cycle_id)
+        result = ContentCycleResult(cycle_id=cycle_id, status=WorkflowStatus.RUNNING.value)
+        total = len(tasks)
+
+        for index, task in enumerate(tasks):
+            try:
+                item_result = self.generate_task(cycle_id, task, workflow=workflow, force=force)
+            except Exception as exc:
+                logger.exception(
+                    "content_generation_task_failed",
+                    extra={
+                        "topic_id": str(task.topic.id),
+                        "extra_fields": {"channel": task.channel.value, "error": str(exc)},
+                    },
+                )
+                item_result = GenerationItemResult(
+                    topic_id=task.topic.id,
+                    topic_title=task.topic.title,
+                    channel=task.channel.value,
+                    category_slug=task.topic.category.slug if task.topic.category else "",
+                    status="failed",
+                    error=str(exc)[:2000],
+                )
+            result.results.append(item_result)
+            workflow.progress = min(95, int(95 * (index + 1) / max(1, total)))
+            workflow.extra_metadata = result.counts
+            refresh_package_statuses(self.db, cycle_id)
+            self.db.commit()
+
+        generated = result.counts["generated"]
+        skipped = result.counts["skipped"]
+        failed = result.counts["failed"]
+        if generated + skipped == 0:
+            result.status = WorkflowStatus.FAILED.value
+        elif failed > 0:
+            result.status = WorkflowStatus.PARTIAL.value
+        else:
+            result.status = WorkflowStatus.COMPLETED.value
+
+        workflow.status = result.status
+        workflow.progress = 100
+        workflow.completed_at = datetime.now(UTC)
+        workflow.extra_metadata = result.counts
+        self._refresh_package_statuses(cycle_id)
+        self.db.commit()
+        return result
+
+    def generate_task(
+        self,
+        cycle_id: uuid.UUID,
+        task: ContentTask,
+        *,
+        workflow: WorkflowRun,
+        force: bool = False,
+    ) -> GenerationItemResult:
+        category = task.topic.category
+        category_slug = category.slug if category else ""
+        category_name = category.name if category else category_slug
+        prompt_name = self._prompt_name(task.channel, category_slug)
+
+        package = self.content.get_package_for_topic(task.topic.id)
+        if package is None:
+            package = self.content.add_package(
+                ContentPackage(
+                    topic_id=task.topic.id,
+                    research_brief_id=task.brief.id,
+                    status=ContentPackageStatus.IN_PROGRESS.value,
+                )
+            )
+        else:
+            package.research_brief_id = task.brief.id
+            package.status = ContentPackageStatus.IN_PROGRESS.value
+        self.db.flush()
+
+        item = self.content.get_item_for_package_channel(package.id, task.channel.value)
+        if item is None:
+            item = self.content.add_item(
+                ContentItem(
+                    content_package_id=package.id,
+                    topic_id=task.topic.id,
+                    discovery_cycle_id=cycle_id,
+                    channel=task.channel.value,
+                    status=ContentItemStatus.PENDING.value,
+                    prompt_name=prompt_name,
+                    prompt_version=1,
+                    body="",
+                    structured_output={},
+                    token_usage={},
+                    content_hash=hashlib.sha256(b"").hexdigest(),
+                    research_brief_id=task.brief.id,
+                    research_brief_version=task.brief.version,
+                )
+            )
+        else:
+            if not force and item.status in {
+                ContentItemStatus.APPROVED.value,
+                ContentItemStatus.REJECTED.value,
+            }:
+                return GenerationItemResult(
+                    topic_id=task.topic.id,
+                    topic_title=task.topic.title,
+                    channel=task.channel.value,
+                    category_slug=category_slug,
+                    status="skipped",
+                    item_id=item.id,
+                    prompt_version=item.prompt_version,
+                )
+            if not force and item.status in TERMINAL_ITEM_STATUSES:
+                return GenerationItemResult(
+                    topic_id=task.topic.id,
+                    topic_title=task.topic.title,
+                    channel=task.channel.value,
+                    category_slug=category_slug,
+                    status="skipped",
+                    item_id=item.id,
+                    prompt_version=item.prompt_version,
+                )
+
+        item.status = ContentItemStatus.GENERATING.value
+        item.research_brief_id = task.brief.id
+        item.research_brief_version = task.brief.version
+        item.error_message = None
+        self.db.commit()
+
+        writer = build_writer(
+            channel=task.channel,
+            category_slug=category_slug,
+            llm_provider=self.llm_provider,
+            settings=self.settings,
+        )
+        context = WriterContext(
+            topic_id=task.topic.id,
+            topic_title=task.topic.title,
+            category_slug=category_slug,
+            category_name=category_name,
+            brief=self._brief_context(task.topic, task.brief),
+        )
+
+        try:
+            generated = writer.generate(context)
+            self._persist_generated(item, generated, workflow)
+            return GenerationItemResult(
+                topic_id=task.topic.id,
+                topic_title=task.topic.title,
+                channel=task.channel.value,
+                category_slug=category_slug,
+                status="generated",
+                item_id=item.id,
+                prompt_version=generated.prompt_version,
+            )
+        except Exception as exc:
+            self._persist_failure(item, exc)
+            return GenerationItemResult(
+                topic_id=task.topic.id,
+                topic_title=task.topic.title,
+                channel=task.channel.value,
+                category_slug=category_slug,
+                status="failed",
+                item_id=item.id,
+                prompt_version=item.prompt_version,
+                error=str(exc),
+            )
+
+    def _persist_generated(self, item: ContentItem, generated: WriterResult, workflow: WorkflowRun) -> None:
+        item.title = generated.title
+        item.body = generated.body
+        item.structured_output = generated.structured_output
+        item.prompt_name = generated.prompt_name
+        item.prompt_version = generated.prompt_version
+        item.generation_model = generated.model
+        item.generation_provider = generated.provider
+        item.token_usage = generated.token_usage
+        item.content_hash = hashlib.sha256(f"{generated.title}\n{generated.body}".encode()).hexdigest()
+        item.status = ContentItemStatus.GENERATED.value
+        item.error_message = None
+        self.db.add(
+            LLMUsage(
+                workflow_run_id=workflow.id,
+                content_item_id=item.id,
+                research_run_id=None,
+                provider=generated.provider,
+                model=generated.model,
+                prompt_name=generated.prompt_name,
+                prompt_version=generated.prompt_version,
+                input_tokens=generated.token_usage.get("input_tokens"),
+                output_tokens=generated.token_usage.get("output_tokens"),
+                request_duration_ms=generated.token_usage.get("request_duration_ms"),
+                estimated_cost_usd=generated.token_usage.get("estimated_cost_usd"),
+            )
+        )
+        self.db.commit()
+
+    def _persist_failure(self, item: ContentItem, exc: Exception) -> None:
+        item.status = ContentItemStatus.FAILED.value
+        item.error_message = str(exc)[:2000]
+        self.db.commit()
+
+    # --------------------------------------------------------------- status
+
+    def progress(self, cycle_id: uuid.UUID) -> dict[str, Any]:
+        from app.repositories.discovery import DiscoveryCycleRepository
+
+        cycle = DiscoveryCycleRepository(self.db).get(cycle_id)
+        if cycle is None:
+            raise NotFoundError("Discovery cycle not found")
+
+        items = self.content.list_cycle_items(cycle_id)
+        by_channel: dict[str, dict[str, int]] = {}
+        channels = (
+            ContentChannel.TELEGRAM,
+            ContentChannel.INSTAGRAM_REELS,
+            ContentChannel.BLOG,
+            ContentChannel.YOUTUBE,
+        )
+        for item_type in channels:
+            by_channel[item_type.value] = {"total": 0, "ready": 0, "by_status": {}}
+        for item in items:
+            bucket = by_channel.setdefault(item.channel, {"total": 0, "ready": 0, "by_status": {}})
+            bucket["total"] += 1
+            if item.status in READY_ITEM_STATUSES:
+                bucket["ready"] += 1
+            bucket["by_status"][item.status] = bucket["by_status"].get(item.status, 0) + 1
+
+        expected = {
+            ContentChannel.TELEGRAM.value: EXPECTED_TELEGRAM_ITEMS,
+            ContentChannel.INSTAGRAM_REELS.value: EXPECTED_REELS_ITEMS,
+            ContentChannel.BLOG.value: EXPECTED_BLOG_ITEMS,
+            ContentChannel.YOUTUBE.value: EXPECTED_YOUTUBE_ITEMS,
+        }
+        workflow = self.workflows.latest_for(workflow_type="content_generation", cycle_id=cycle_id)
+        totals = {channel: bucket["total"] for channel, bucket in by_channel.items()}
+        ready_total = sum(bucket["ready"] for bucket in by_channel.values())
+        failed_total = sum(bucket["by_status"].get(ContentItemStatus.FAILED.value, 0) for bucket in by_channel.values())
+        return {
+            "cycle_id": cycle_id,
+            "expected_total": EXPECTED_TOTAL_CONTENT_ITEMS,
+            "generated_total": len(items),
+            "ready_total": ready_total,
+            "failed_total": failed_total,
+            "expected_by_channel": expected,
+            "by_channel": by_channel,
+            "totals": totals,
+            "is_complete": totals == expected and ready_total == EXPECTED_TOTAL_CONTENT_ITEMS,
+            "workflow": workflow,
+        }
+
+    def export_items(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        channel: str | None = None,
+        statuses: list[str] | None = None,
+    ) -> list[ContentItem]:
+        items = self.content.list_cycle_items(cycle_id)
+        allowed_statuses = set(statuses or [ContentItemStatus.APPROVED.value])
+        return [
+            item for item in items if (channel is None or item.channel == channel) and item.status in allowed_statuses
+        ]
+
+    # -------------------------------------------------------------- helpers
+
+    @staticmethod
+    def _prompt_name(channel: ContentChannel, category_slug: str) -> str:
+        if channel == ContentChannel.TELEGRAM:
+            return "telegram_ai" if category_slug == "ai" else "telegram_academic"
+        return {
+            ContentChannel.INSTAGRAM_REELS: "reels",
+            ContentChannel.BLOG: "blog",
+            ContentChannel.YOUTUBE: "youtube",
+        }[channel]
+
+    @staticmethod
+    def _brief_context(topic: Topic, brief: ResearchBrief) -> BriefContext:
+        return BriefContext(
+            topic_title=topic.title,
+            category_slug=topic.category.slug if topic.category else "",
+            summary=brief.summary,
+            why_matters=brief.why_matters or "",
+            key_facts=list(brief.key_facts or []),
+            claims=list(brief.claims or []),
+            evidence=list(brief.evidence or []),
+            examples=list(brief.examples or []),
+            statistics=list(brief.statistics or []),
+            audience_questions=list(brief.audience_questions or []),
+            content_angle=brief.content_angle or "",
+            suggested_cta=str((brief.structured_data or {}).get("suggested_cta") or ""),
+            sources=list(brief.sources or []),
+            course=brief.course_reference,
+            version=brief.version,
+        )
+
+    def _refresh_package_statuses(self, cycle_id: uuid.UUID) -> None:
+        refresh_package_statuses(self.db, cycle_id)
+
+
+__all__ = ["ContentCycleResult", "ContentGenerationService", "ContentTask", "GenerationItemResult"]

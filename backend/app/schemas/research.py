@@ -1,0 +1,112 @@
+"""Research API and structured-output contracts."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.common import ORMModel
+from app.schemas.workflows import WorkflowRead
+
+
+class CitedStatement(BaseModel):
+    statement: str = Field(min_length=5, max_length=1500)
+    source_indexes: list[int] = Field(min_length=1, max_length=10)
+
+    @field_validator("source_indexes")
+    @classmethod
+    def _unique_positive_indexes(cls, value: list[int]) -> list[int]:
+        if any(index < 1 for index in value):
+            raise ValueError("source_indexes must be positive integers")
+        if len(set(value)) != len(value):
+            raise ValueError("source_indexes must be unique")
+        return value
+
+
+class ResearchStatistic(CitedStatement):
+    value: str | None = Field(default=None, max_length=200)
+
+
+class ResearchBriefDraft(BaseModel):
+    """Structured output returned by the research LLM prompt."""
+
+    summary: str = Field(min_length=20, max_length=3000)
+    why_matters: str = Field(min_length=10, max_length=2000)
+    key_facts: list[CitedStatement] = Field(min_length=2, max_length=12)
+    claims: list[CitedStatement] = Field(min_length=1, max_length=12)
+    evidence: list[CitedStatement] = Field(min_length=1, max_length=12)
+    examples: list[CitedStatement] = Field(default_factory=list, max_length=8)
+    statistics: list[ResearchStatistic] = Field(default_factory=list, max_length=8)
+    audience_questions: list[str] = Field(min_length=2, max_length=10)
+    content_angle: str = Field(min_length=10, max_length=1500)
+    suggested_cta: str = Field(min_length=3, max_length=500)
+
+
+class ResearchSourceRead(ORMModel):
+    id: uuid.UUID
+    research_run_id: uuid.UUID
+    url: str
+    title: str | None
+    snippet: str | None
+    extraction_status: str
+    http_status: int | None
+    source_metadata: dict[str, Any]
+    created_at: datetime
+
+
+class ResearchRunRead(ORMModel):
+    id: uuid.UUID
+    topic_id: uuid.UUID
+    status: str
+    started_at: datetime | None
+    completed_at: datetime | None
+    error_message: str | None
+    extra_metadata: dict[str, Any]
+    created_at: datetime
+
+
+class ResearchBriefRead(BaseModel):
+    id: uuid.UUID
+    topic_id: uuid.UUID
+    topic_title: str
+    category_slug: str
+    research_run_id: uuid.UUID
+    version: int
+    summary: str
+    why_matters: str | None
+    key_facts: list[dict[str, Any]]
+    claims: list[dict[str, Any]]
+    evidence: list[dict[str, Any]]
+    examples: list[str]
+    statistics: list[dict[str, Any]]
+    audience_questions: list[str]
+    content_angle: str | None
+    course_reference: dict[str, Any] | None
+    sources: list[dict[str, Any]]
+    structured_data: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResearchTopicStatusRead(BaseModel):
+    topic_id: uuid.UUID
+    topic_title: str
+    category_slug: str
+    status: str
+    brief_version: int | None
+    source_count: int
+    error_message: str | None
+
+
+class ResearchProgressRead(BaseModel):
+    cycle_id: uuid.UUID
+    total_approved: int
+    completed: int
+    partial: int
+    failed: int
+    pending: int
+    topics: list[ResearchTopicStatusRead]
+    workflow: WorkflowRead | None

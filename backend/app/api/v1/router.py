@@ -1,0 +1,26 @@
+"""API v1 router aggregation."""
+
+from fastapi import APIRouter
+
+from app.api.v1 import (
+    approvals,
+    categories,
+    content,
+    courses,
+    discovery,
+    keywords,
+    research,
+    selections,
+    writer_config,
+)
+
+api_router = APIRouter(prefix="/api/v1")
+api_router.include_router(categories.router)
+api_router.include_router(keywords.router)
+api_router.include_router(courses.router)
+api_router.include_router(discovery.router)
+api_router.include_router(approvals.router)
+api_router.include_router(selections.router)
+api_router.include_router(research.router)
+api_router.include_router(content.router)
+api_router.include_router(writer_config.router)

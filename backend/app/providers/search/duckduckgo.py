@@ -1,0 +1,145 @@
+"""DuckDuckGo search provider.
+
+Primary implementation uses the ``ddgs`` package. A small HTML endpoint
+fallback is kept so a missing/blocked library does not silently disable
+discovery. Business services only see ``SearchResult`` objects.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+
+from app.core.errors import ProviderError
+from app.providers.search.base import SearchResult
+
+logger = logging.getLogger(__name__)
+
+_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
+
+
+class DuckDuckGoSearchProvider:
+    name = "duckduckgo"
+
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = 15.0,
+        region: str = "wt-wt",
+        safesearch: str = "moderate",
+        user_agent: str = "Mozilla/5.0 (compatible; CafeTadrisBot/1.0)",
+    ) -> None:
+        self.timeout_seconds = timeout_seconds
+        self.region = region
+        self.safesearch = safesearch
+        self.user_agent = user_agent
+
+    def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        language: str | None = None,
+    ) -> list[SearchResult]:
+        try:
+            return self._search_with_ddgs(query, max_results=max_results)
+        except Exception as exc:
+            logger.warning(
+                "duckduckgo_library_failed",
+                extra={"extra_fields": {"query": query, "error": str(exc)}},
+            )
+
+        try:
+            return self._search_html(query, max_results=max_results)
+        except Exception as exc:
+            raise ProviderError(
+                "DuckDuckGo search failed",
+                details={"query": query, "reason": str(exc)},
+            ) from exc
+
+    def _search_with_ddgs(self, query: str, *, max_results: int) -> list[SearchResult]:
+        from ddgs import DDGS
+
+        with DDGS(timeout=int(self.timeout_seconds)) as ddgs:
+            raw_results: list[dict[str, Any]] = list(
+                ddgs.text(
+                    query,
+                    region=self.region,
+                    safesearch=self.safesearch,
+                    max_results=max_results,
+                )
+                or []
+            )
+
+        results: list[SearchResult] = []
+        for item in raw_results:
+            url = str(item.get("href") or item.get("url") or "").strip()
+            title = str(item.get("title") or "").strip()
+            if not url or not title:
+                continue
+            metadata = {key: value for key, value in item.items() if key not in {"href", "url", "title", "body"}}
+            results.append(
+                SearchResult(
+                    title=title,
+                    url=url,
+                    snippet=str(item.get("body") or "").strip(),
+                    provider=self.name,
+                    metadata=metadata,
+                )
+            )
+        return results
+
+    def _search_html(self, query: str, *, max_results: int) -> list[SearchResult]:
+        headers = {"User-Agent": self.user_agent, "Accept-Language": "en-US,en;q=0.8"}
+        with httpx.Client(timeout=self.timeout_seconds, headers=headers) as client:
+            response = client.get(_HTML_ENDPOINT, params={"q": query, "kl": self.region})
+            response.raise_for_status()
+
+        soup = BeautifulSoup(response.text, "html.parser")
+        results: list[SearchResult] = []
+        for node in soup.select(".result"):
+            title_node = node.select_one(".result__a")
+            if title_node is None:
+                continue
+            title = title_node.get_text(" ", strip=True)
+            href = self._decode_redirect(title_node.get("href", ""))
+            snippet_node = node.select_one(".result__snippet")
+            snippet = snippet_node.get_text(" ", strip=True) if snippet_node else ""
+            if not title or not href.startswith(("http://", "https://")):
+                continue
+            results.append(
+                SearchResult(
+                    title=title,
+                    url=href,
+                    snippet=snippet,
+                    provider=self.name,
+                )
+            )
+            if len(results) >= max_results:
+                break
+        return results
+
+    @staticmethod
+    def _decode_redirect(href: str) -> str:
+        """Decode DuckDuckGo's ``/l/?uddg=`` redirect wrapper."""
+
+        if not href:
+            return ""
+        parsed = urlparse(href)
+        if parsed.path.startswith("/l/"):
+            query = parse_qs(parsed.query)
+            target = query.get("uddg", [""])[0]
+            return unquote(target)
+        return href
+
+
+def build_search_provider(settings) -> DuckDuckGoSearchProvider:  # type: ignore[no-untyped-def]
+    return DuckDuckGoSearchProvider(
+        timeout_seconds=settings.search_timeout_seconds,
+        region=settings.search_region,
+        safesearch=settings.search_safesearch,
+    )

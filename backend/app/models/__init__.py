@@ -1,0 +1,28 @@
+"""Model package: importing this module registers all tables on Base.metadata."""
+
+from app.models.catalog import Category, Course, Keyword
+from app.models.content import ContentItem, ContentPackage, PromptTemplate, QualityCheck
+from app.models.discovery import DiscoveryCycle, Topic, TopicSource
+from app.models.editorial import ContentSelection, TopicApproval
+from app.models.research import ResearchBrief, ResearchRun, ResearchSource
+from app.models.workflow import LLMUsage, WorkflowRun
+
+__all__ = [
+    "Category",
+    "ContentItem",
+    "ContentPackage",
+    "ContentSelection",
+    "Course",
+    "DiscoveryCycle",
+    "Keyword",
+    "LLMUsage",
+    "PromptTemplate",
+    "QualityCheck",
+    "ResearchBrief",
+    "ResearchRun",
+    "ResearchSource",
+    "Topic",
+    "TopicApproval",
+    "TopicSource",
+    "WorkflowRun",
+]

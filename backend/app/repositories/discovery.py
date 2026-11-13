@@ -1,0 +1,224 @@
+"""Persistence for discovery cycles, topics and workflow runs."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.models.discovery import DiscoveryCycle, Topic, TopicSource
+from app.models.enums import TopicStatus, WorkflowStatus
+from app.models.workflow import WorkflowRun
+
+
+class DiscoveryCycleRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def list(self, *, limit: int = 20, offset: int = 0) -> tuple[list[DiscoveryCycle], int]:
+        total = int(self.db.scalar(select(func.count()).select_from(DiscoveryCycle)) or 0)
+        stmt = select(DiscoveryCycle).order_by(DiscoveryCycle.created_at.desc()).limit(limit).offset(offset)
+        return list(self.db.scalars(stmt)), total
+
+    def get(self, cycle_id: uuid.UUID) -> DiscoveryCycle | None:
+        return self.db.get(DiscoveryCycle, cycle_id)
+
+    def latest(self) -> DiscoveryCycle | None:
+        return self.db.scalar(select(DiscoveryCycle).order_by(DiscoveryCycle.created_at.desc()).limit(1))
+
+    def add(self, cycle: DiscoveryCycle) -> DiscoveryCycle:
+        self.db.add(cycle)
+        self.db.flush()
+        return cycle
+
+    def count_topics_by_category(self, cycle_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        stmt = (
+            select(Topic.category_id, func.count(Topic.id))
+            .where(Topic.discovery_cycle_id == cycle_id)
+            .group_by(Topic.category_id)
+        )
+        return {category_id: int(count) for category_id, count in self.db.execute(stmt)}
+
+
+class TopicRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get(self, topic_id: uuid.UUID, *, with_sources: bool = True) -> Topic | None:
+        stmt = select(Topic).where(Topic.id == topic_id)
+        if with_sources:
+            stmt = stmt.options(
+                selectinload(Topic.sources),
+                selectinload(Topic.category),
+                selectinload(Topic.original_keyword),
+            )
+        return self.db.scalar(stmt)
+
+    def find(self, *, cycle_id: uuid.UUID, category_id: uuid.UUID, normalized_title: str) -> Topic | None:
+        stmt = select(Topic).where(
+            Topic.discovery_cycle_id == cycle_id,
+            Topic.category_id == category_id,
+            Topic.normalized_title == normalized_title,
+        )
+        return self.db.scalar(stmt)
+
+    def list(
+        self,
+        *,
+        cycle_id: uuid.UUID,
+        category_id: uuid.UUID | None = None,
+        status: str | None = None,
+        statuses: Sequence[str] | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[Topic], int]:
+        filters = [Topic.discovery_cycle_id == cycle_id]
+        if category_id is not None:
+            filters.append(Topic.category_id == category_id)
+        if status is not None:
+            filters.append(Topic.status == status)
+        if statuses:
+            filters.append(Topic.status.in_(list(statuses)))
+        if search:
+            filters.append(Topic.title.ilike(f"%{search.strip()}%"))
+
+        total = int(self.db.scalar(select(func.count()).select_from(Topic).where(*filters)) or 0)
+        stmt = (
+            select(Topic)
+            .where(*filters)
+            .options(
+                selectinload(Topic.sources),
+                selectinload(Topic.category),
+                selectinload(Topic.original_keyword),
+            )
+            .order_by(Topic.overall_score.desc(), Topic.title)
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(self.db.scalars(stmt)), total
+
+    def list_for_cycle(self, cycle_id: uuid.UUID, *, with_sources: bool = False) -> list[Topic]:
+        stmt = select(Topic).where(Topic.discovery_cycle_id == cycle_id).order_by(Topic.title)
+        if with_sources:
+            stmt = stmt.options(
+                selectinload(Topic.sources),
+                selectinload(Topic.category),
+                selectinload(Topic.original_keyword),
+            )
+        return list(self.db.scalars(stmt))
+
+    def list_approved(self, cycle_id: uuid.UUID) -> list[Topic]:
+        return list(
+            self.db.scalars(
+                select(Topic)
+                .where(
+                    Topic.discovery_cycle_id == cycle_id,
+                    Topic.status == TopicStatus.APPROVED.value,
+                )
+                .options(selectinload(Topic.category), selectinload(Topic.sources))
+                .order_by(Topic.title)
+            )
+        )
+
+    def list_by_ids(self, topic_ids: Sequence[uuid.UUID]) -> list[Topic]:
+        if not topic_ids:
+            return []
+        return list(
+            self.db.scalars(
+                select(Topic)
+                .where(Topic.id.in_(list(topic_ids)))
+                .options(selectinload(Topic.category), selectinload(Topic.sources))
+            )
+        )
+
+    def list_scorable(self, cycle_id: uuid.UUID) -> list[Topic]:
+        return list(
+            self.db.scalars(
+                select(Topic)
+                .where(
+                    Topic.discovery_cycle_id == cycle_id,
+                    Topic.status.in_(
+                        [
+                            TopicStatus.DISCOVERED.value,
+                            TopicStatus.PROCESSED.value,
+                            TopicStatus.SCORED.value,
+                        ]
+                    ),
+                )
+                .options(
+                    selectinload(Topic.sources),
+                    selectinload(Topic.category),
+                    selectinload(Topic.original_keyword),
+                )
+            )
+        )
+
+    def add(self, topic: Topic) -> Topic:
+        self.db.add(topic)
+        self.db.flush()
+        return topic
+
+
+class TopicSourceRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get_by_url(self, topic_id: uuid.UUID, url: str) -> TopicSource | None:
+        return self.db.scalar(select(TopicSource).where(TopicSource.topic_id == topic_id, TopicSource.url == url))
+
+    def add(self, source: TopicSource) -> TopicSource:
+        self.db.add(source)
+        self.db.flush()
+        return source
+
+
+class WorkflowRunRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get(self, workflow_id: uuid.UUID) -> WorkflowRun | None:
+        return self.db.get(WorkflowRun, workflow_id)
+
+    def active_for(self, *, workflow_type: str, cycle_id: uuid.UUID | None) -> WorkflowRun | None:
+        stmt = select(WorkflowRun).where(
+            WorkflowRun.workflow_type == workflow_type,
+            WorkflowRun.discovery_cycle_id == cycle_id,
+            WorkflowRun.status.in_([WorkflowStatus.PENDING.value, WorkflowStatus.RUNNING.value]),
+        )
+        return self.db.scalar(stmt)
+
+    def latest_for(self, *, workflow_type: str, cycle_id: uuid.UUID | None) -> WorkflowRun | None:
+        return self.db.scalar(
+            select(WorkflowRun)
+            .where(
+                WorkflowRun.workflow_type == workflow_type,
+                WorkflowRun.discovery_cycle_id == cycle_id,
+            )
+            .order_by(WorkflowRun.created_at.desc())
+            .limit(1)
+        )
+
+    def list(
+        self,
+        *,
+        cycle_id: uuid.UUID | None = None,
+        workflow_type: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[WorkflowRun], int]:
+        filters = []
+        if cycle_id is not None:
+            filters.append(WorkflowRun.discovery_cycle_id == cycle_id)
+        if workflow_type is not None:
+            filters.append(WorkflowRun.workflow_type == workflow_type)
+        total = int(self.db.scalar(select(func.count()).select_from(WorkflowRun).where(*filters)) or 0)
+        stmt = select(WorkflowRun).where(*filters).order_by(WorkflowRun.created_at.desc()).limit(limit).offset(offset)
+        return list(self.db.scalars(stmt)), total
+
+    def add(self, workflow: WorkflowRun) -> WorkflowRun:
+        self.db.add(workflow)
+        self.db.flush()
+        return workflow

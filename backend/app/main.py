@@ -1,0 +1,151 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.errors import register_error_handlers
+from app.core.logging import configure_logging
+from app.db.session import engine
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    logger.info(
+        "application_startup",
+        extra={
+            "extra_fields": {
+                "environment": settings.environment,
+                "llm_provider": settings.llm_provider,
+                "discovery_provider": settings.discovery_provider,
+            }
+        },
+    )
+    if settings.llm_provider == "mock":
+        logger.warning(
+            "mock_llm_provider_enabled",
+            extra={"extra_fields": {"message": "Mock LLM provider is active. Configure LLM_PROVIDER for production."}},
+        )
+
+    try:
+        from app.db.session import SessionLocal
+        from app.services.recovery import recover_interrupted_state
+
+        with SessionLocal() as db:
+            recovered = recover_interrupted_state(db)
+        if any(recovered.values()):
+            logger.warning("interrupted_state_recovered", extra={"extra_fields": recovered})
+    except Exception:
+        logger.exception("interrupted_state_recovery_failed")
+
+    yield
+    engine.dispose()
+    logger.info("application_shutdown")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings)
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=(
+            "Backend for the CafeTadris AI Content Intelligence & Production System. "
+            "All generated content is Persian; all technical identifiers are English."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def request_logging_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = request_id
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            logger.exception(
+                "request_failed",
+                extra={
+                    "request_id": request_id,
+                    "extra_fields": {
+                        "method": request.method,
+                        "path": request.url.path,
+                        "duration_ms": duration_ms,
+                    },
+                },
+            )
+            raise
+        duration_ms = int((time.perf_counter() - start) * 1000)
+        response.headers["X-Request-ID"] = request_id
+        logger.info(
+            "request_completed",
+            extra={
+                "request_id": request_id,
+                "extra_fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": duration_ms,
+                },
+            },
+        )
+        return response
+
+    register_error_handlers(app)
+    app.include_router(api_router)
+
+    @app.get("/health", tags=["health"])
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": settings.app_name, "version": settings.app_version}
+
+    @app.get("/health/live", tags=["health"])
+    def liveness() -> dict[str, str]:
+        return {"status": "alive"}
+
+    @app.get("/health/ready", tags=["health"])
+    def readiness() -> JSONResponse:
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            logger.exception("readiness_database_unavailable")
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unavailable", "database": "unreachable"},
+            )
+        return JSONResponse(status_code=200, content={"status": "ready", "database": "reachable"})
+
+    return app
+
+
+app = create_app()
