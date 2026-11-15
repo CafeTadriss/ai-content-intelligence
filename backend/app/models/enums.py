@@ -110,3 +110,47 @@ class ContentReviewDecision(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     CHANGES_REQUESTED = "changes_requested"
+
+
+class SourceType(str, Enum):
+    WEB = "web"
+    YOUTUBE = "youtube"
+    TEXT = "text"
+    PDF = "pdf"
+    RSS = "rss"
+
+
+class InputMethod(str, Enum):
+    MANUAL = "manual"
+    AUTOMATED = "automated"
+
+
+class SourceProcessingStatus(str, Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    SUCCESS = "success"
+    PARTIAL_SUCCESS = "partial_success"
+    FAILED = "failed"
+    NO_EXTRACTABLE_TEXT = "no_extractable_text"
+    UNAVAILABLE = "unavailable"
+    DUPLICATE = "duplicate"
+
+
+class DiscoveryMethod(str, Enum):
+    LATEST = "latest"
+    POPULAR = "popular"
+    WEB_SEARCH = "web_search"
+    RSS = "rss"
+
+
+class DiscoveryTrigger(str, Enum):
+    MANUAL = "manual"
+    SCHEDULED = "scheduled"
+
+
+class SourceDiscoveryRunStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    FAILED = "failed"

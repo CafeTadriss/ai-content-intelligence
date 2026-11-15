@@ -8,9 +8,11 @@ from app.api.v1 import (
     content,
     courses,
     discovery,
+    inputs,
     keywords,
     research,
     selections,
+    source_discovery,
     writer_config,
 )
 
@@ -19,6 +21,8 @@ api_router.include_router(categories.router)
 api_router.include_router(keywords.router)
 api_router.include_router(courses.router)
 api_router.include_router(discovery.router)
+api_router.include_router(inputs.router)
+api_router.include_router(source_discovery.router)
 api_router.include_router(approvals.router)
 api_router.include_router(selections.router)
 api_router.include_router(research.router)

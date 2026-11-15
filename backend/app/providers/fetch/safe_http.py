@@ -14,6 +14,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
@@ -110,13 +111,33 @@ class SafeWebFetcher:
         if any(not _is_public_address(address) for address in addresses):
             raise FetchError("Hostname resolves to a private, loopback or reserved address")
 
-    def fetch(self, url: str) -> FetchResult:
-        current = url
+    def _build_headers(self, extra_headers: Mapping[str, str] | None = None) -> dict[str, str]:
+        """Start from the default headers and merge caller-supplied overrides.
+
+        Header names are compared case-insensitively so an extension can
+        override ``User-Agent`` without producing a duplicate header.
+        """
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
             "Accept-Language": "en-US,en;q=0.8,fa;q=0.6",
         }
+        for name, value in (extra_headers or {}).items():
+            for existing in [key for key in headers if key.lower() == name.lower()]:
+                del headers[existing]
+            headers[name] = value
+        return headers
+
+    def fetch(
+        self,
+        url: str,
+        *,
+        extra_headers: Mapping[str, str] | None = None,
+        allowed_content_types: set[str] | None = None,
+    ) -> FetchResult:
+        current = url
+        headers = self._build_headers(extra_headers)
+        allowed = allowed_content_types if allowed_content_types is not None else self.allowed_content_types
         try:
             with httpx.Client(
                 timeout=httpx.Timeout(self.timeout_seconds),
@@ -138,9 +159,28 @@ class SafeWebFetcher:
                         if response.status_code >= 400:
                             raise FetchError(f"Upstream returned HTTP {response.status_code}")
 
+                        metadata = {
+                            "content_type": None,
+                            "etag": response.headers.get("etag"),
+                            "last_modified": response.headers.get("last-modified"),
+                        }
+
+                        if response.status_code == 304:
+                            # Conditional requests are a success, not an error:
+                            # there is simply no body to return.
+                            return FetchResult(
+                                url=url,
+                                final_url=str(response.url),
+                                status_code=304,
+                                content_type=None,
+                                text="",
+                                size_bytes=0,
+                                metadata=metadata,
+                            )
+
                         content_type_header = response.headers.get("content-type", "")
                         content_type = content_type_header.split(";")[0].strip().lower()
-                        if content_type and content_type not in self.allowed_content_types:
+                        if content_type and content_type not in allowed:
                             raise FetchError(f"Content type '{content_type}' is not allowed")
 
                         chunks: list[bytes] = []
@@ -158,6 +198,7 @@ class SafeWebFetcher:
                         except LookupError:
                             text = raw.decode("utf-8", errors="replace")
 
+                        metadata["content_type"] = content_type or None
                         return FetchResult(
                             url=url,
                             final_url=str(response.url),
@@ -165,7 +206,7 @@ class SafeWebFetcher:
                             content_type=content_type or None,
                             text=text,
                             size_bytes=size,
-                            metadata={"content_type": content_type},
+                            metadata=metadata,
                         )
                 raise FetchError("Too many redirects")
         except httpx.TimeoutException as exc:

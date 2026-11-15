@@ -10,12 +10,16 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.catalog import Category, Course, Keyword
+from app.models.sources import CategoryDiscoverySetting
 from app.repositories.catalog import CategoryRepository, CourseRepository, KeywordRepository
+from app.repositories.sources import DiscoverySettingRepository
 from app.seed.data import (
     ACADEMIC_KEYWORD_SEEDS,
     AI_KEYWORD_SEEDS,
     CATEGORY_SEEDS,
     COURSE_SEEDS,
+    DISCOVERY_DEFAULTS,
+    DISCOVERY_SOURCE_DEFAULTS,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,6 +30,7 @@ class SeedStats:
     categories_created: int = 0
     keywords_created: int = 0
     courses_created: int = 0
+    discovery_settings_created: int = 0
     prompt_templates_created: int = 0
     prompt_templates_updated: int = 0
     details: dict[str, int] = field(default_factory=dict)
@@ -35,6 +40,7 @@ class SeedStats:
             "categories_created": self.categories_created,
             "keywords_created": self.keywords_created,
             "courses_created": self.courses_created,
+            "discovery_settings_created": self.discovery_settings_created,
             "prompt_templates_created": self.prompt_templates_created,
             "prompt_templates_updated": self.prompt_templates_updated,
             "details": self.details,
@@ -62,6 +68,24 @@ def seed_catalog(db: Session) -> SeedStats:
         category_by_slug[category.slug] = category
 
     db.flush()
+
+    discovery_settings = DiscoverySettingRepository(db)
+    for category in category_by_slug.values():
+        if discovery_settings.get_by_category(category.id) is None:
+            discovery_settings.add(
+                CategoryDiscoverySetting(
+                    category_id=category.id,
+                    enabled=True,
+                    languages=list(DISCOVERY_DEFAULTS["languages"]),  # type: ignore[arg-type]
+                    sources={key: dict(value) for key, value in DISCOVERY_SOURCE_DEFAULTS.items()},
+                    domains=[],
+                    schedule_frequency=str(DISCOVERY_DEFAULTS["schedule_frequency"]),
+                    schedule_interval_hours=int(DISCOVERY_DEFAULTS["schedule_interval_hours"]),  # type: ignore[arg-type]
+                    max_results=int(DISCOVERY_DEFAULTS["max_results"]),  # type: ignore[arg-type]
+                    lookback_days=int(DISCOVERY_DEFAULTS["lookback_days"]),  # type: ignore[arg-type]
+                )
+            )
+            stats.discovery_settings_created += 1
 
     keyword_sets = (
         ("ai", AI_KEYWORD_SEEDS),

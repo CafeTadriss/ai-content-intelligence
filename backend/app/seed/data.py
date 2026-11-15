@@ -29,6 +29,22 @@ class CourseSeed(TypedDict):
     related_keywords: list[str]
 
 
+DISCOVERY_SOURCE_DEFAULTS: dict[str, dict[str, bool]] = {
+    "youtube_latest": {"enabled": True},
+    "youtube_popular": {"enabled": True},
+    "web_search": {"enabled": True},
+    "rss": {"enabled": True},
+}
+
+DISCOVERY_DEFAULTS: dict[str, object] = {
+    "languages": ["fa", "en"],
+    "schedule_frequency": "weekly",
+    "schedule_interval_hours": 168,
+    "max_results": 20,
+    "lookback_days": 30,
+}
+
+
 CATEGORY_SEEDS: list[CategorySeed] = [
     {
         "name": "AI",

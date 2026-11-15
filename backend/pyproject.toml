@@ -19,7 +19,10 @@ dependencies = [
   "beautifulsoup4>=4.12,<5.0",
   "trafilatura>=2.0,<3.0",
   "ddgs>=9.0,<10.0",
+  "feedparser>=6.0,<7.0",
   "tenacity>=9.0,<10.0",
+  "pypdf>=5.1,<7.0",
+  "python-multipart>=0.0.9,<1.0",
 ]
 
 [project.optional-dependencies]

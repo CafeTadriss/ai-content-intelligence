@@ -50,6 +50,37 @@ class Settings(BaseSettings):
     search_region: str = "wt-wt"
     search_safesearch: str = "moderate"
 
+    # YouTube (the API key is secret and must never be logged or returned)
+    youtube_api_key: SecretStr | None = None
+    youtube_api_base_url: str = "https://www.googleapis.com/youtube/v3"
+    youtube_oembed_url: str = "https://www.youtube.com/oembed"
+    youtube_oembed_fallback: bool = True
+    youtube_timeout_seconds: float = 20.0
+
+    # Automated discovery
+    youtube_daily_quota_units: int = 10_000
+    youtube_max_search_calls_per_run: int = 5
+    web_discovery_max_queries_per_run: int = 10
+    web_discovery_enrich_limit: int = 5
+    discovery_scheduler_enabled: bool = False
+    discovery_scheduler_tick_seconds: int = 300
+    discovery_active_run_timeout_hours: int = 6
+
+    # RSS ingestion
+    rss_user_agent: str = "CafeTadrisFeedBot/1.0 (+https://cafetadris.com)"
+
+    # Manual input limits
+    input_text_max_chars: int = 100_000
+    input_text_batch_limit: int = 50
+    input_pdf_max_bytes: int = 20_971_520
+    input_pdf_max_pages: int = 300
+    input_store_raw_html: bool = False
+    input_web_max_text_chars: int = 200_000
+
+    # Local file storage for uploaded PDFs and optionally raw HTML
+    storage_backend: Literal["local"] = "local"
+    storage_root: str = "var/storage"
+
     # Research + safe fetching
     research_sources_per_topic: int = 5
     research_max_source_chars: int = 15_000

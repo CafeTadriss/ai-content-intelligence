@@ -5,15 +5,23 @@ from app.models.content import ContentItem, ContentPackage, PromptTemplate, Qual
 from app.models.discovery import DiscoveryCycle, Topic, TopicSource
 from app.models.editorial import ContentSelection, TopicApproval
 from app.models.research import ResearchBrief, ResearchRun, ResearchSource
+from app.models.sources import (
+    CategoryDiscoverySetting,
+    InputSource,
+    RssFeed,
+    SourceDiscoveryRun,
+)
 from app.models.workflow import LLMUsage, WorkflowRun
 
 __all__ = [
     "Category",
+    "CategoryDiscoverySetting",
     "ContentItem",
     "ContentPackage",
     "ContentSelection",
     "Course",
     "DiscoveryCycle",
+    "InputSource",
     "Keyword",
     "LLMUsage",
     "PromptTemplate",
@@ -21,6 +29,8 @@ __all__ = [
     "ResearchBrief",
     "ResearchRun",
     "ResearchSource",
+    "RssFeed",
+    "SourceDiscoveryRun",
     "Topic",
     "TopicApproval",
     "TopicSource",

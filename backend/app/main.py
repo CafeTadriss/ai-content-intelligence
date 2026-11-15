@@ -51,9 +51,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception:
         logger.exception("interrupted_state_recovery_failed")
 
-    yield
-    engine.dispose()
-    logger.info("application_shutdown")
+    scheduler = None
+    if settings.discovery_scheduler_enabled:
+        try:
+            from app.services.discovery_scheduler import DiscoveryScheduler
+
+            scheduler = DiscoveryScheduler(settings=settings)
+            scheduler.start()
+            logger.info(
+                "discovery_scheduler_started",
+                extra={"extra_fields": {"tick_seconds": scheduler.tick_seconds}},
+            )
+        except Exception:
+            logger.exception("discovery_scheduler_start_failed")
+            scheduler = None
+
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.stop()
+        engine.dispose()
+        logger.info("application_shutdown")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

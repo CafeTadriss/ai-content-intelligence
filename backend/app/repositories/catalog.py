@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -65,6 +66,25 @@ class KeywordRepository:
         stmt = select(Keyword).where(Keyword.is_active.is_(True)).order_by(Keyword.keyword)
         if target_source is not None:
             stmt = stmt.where(Keyword.target_source == target_source)
+        return list(self.db.scalars(stmt))
+
+    def list_active_in_category(
+        self,
+        category_id: uuid.UUID,
+        target_sources: Sequence[str] | None = None,
+    ) -> list[Keyword]:
+        """Return active keywords for one category, filtered in SQL.
+
+        ``target_sources`` narrows to the sources a caller can actually query;
+        omitting it returns every active keyword of the category.
+        """
+        stmt = select(Keyword).where(
+            Keyword.category_id == category_id,
+            Keyword.is_active.is_(True),
+        )
+        if target_sources is not None:
+            stmt = stmt.where(Keyword.target_source.in_(list(target_sources)))
+        stmt = stmt.order_by(Keyword.keyword, Keyword.language)
         return list(self.db.scalars(stmt))
 
     def get(self, keyword_id: uuid.UUID) -> Keyword | None:
