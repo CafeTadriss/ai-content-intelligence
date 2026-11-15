@@ -38,14 +38,14 @@ backend/
     domain/            business constants/invariants
     models/            SQLAlchemy models
     repositories/      persistence queries
-    services/          discovery, approvals, selections, research, content, QC, workflows
+    services/          input sources, discovery, approvals, selections, research, content, QC, workflows
     writers/           four independent writers + versioned prompts
-    providers/         search, fetch/extract, LLM adapters
-    seed/              idempotent catalog + prompt seed
+    providers/         search, fetch/extract, youtube, rss, pdf, storage, LLM adapters
+    seed/              idempotent catalog, prompt and discovery-setting seed
   migrations/versions/ Alembic revisions
   tests/               unit, integration, API and full weekly-cycle tests
 frontend/
-  src/app/             15 screens (App Router)
+  src/app/             18 product screens (App Router)
   src/components/      shared editorial UI
   src/lib/             typed API client and response types
 docs/
@@ -142,6 +142,17 @@ All settings are environment-based (`backend/app/core/config.py`). Important var
 | `LLM_API_KEY` | — | Required for `openai_compatible` in production |
 | `LLM_MODEL` | `gpt-4o-mini` | Model identifier |
 | `DISCOVERY_TARGET_AI` / `DISCOVERY_TARGET_ACADEMIC` | `30` / `30` | Candidate targets |
+| `YOUTUBE_API_KEY` | — | Manual YouTube metadata and YouTube discovery |
+| `YOUTUBE_DAILY_QUOTA_UNITS` | `10000` | Per-run YouTube quota guard |
+| `YOUTUBE_MAX_SEARCH_CALLS_PER_RUN` | `5` | Search calls per category per run |
+| `WEB_DISCOVERY_MAX_QUERIES_PER_RUN` | `10` | Web queries per category per run |
+| `WEB_DISCOVERY_ENRICH_LIMIT` | `5` | Metadata enrichment fetches per run |
+| `RSS_USER_AGENT` | `CafeTadrisFeedBot/1.0 …` | RSS request identity |
+| `DISCOVERY_SCHEDULER_ENABLED` | `false` | Opt-in in-process scheduler |
+| `DISCOVERY_SCHEDULER_TICK_SECONDS` | `300` | Scheduler tick interval |
+| `DISCOVERY_ACTIVE_RUN_TIMEOUT_HOURS` | `6` | Stale active-run suppression window |
+| `INPUT_PDF_MAX_BYTES` | `20971520` | PDF upload limit |
+| `STORAGE_ROOT` | `var/storage` | Uploaded-file storage path |
 | `RESEARCH_SOURCES_PER_TOPIC` | `5` | Source cap |
 | `FETCH_ALLOWED_CONTENT_TYPES` | HTML/plain | SSRF-safe fetch whitelist |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api/v1` | Browser-visible API base |
@@ -149,6 +160,26 @@ All settings are environment-based (`backend/app/core/config.py`). Important var
 No credentials are committed. `.env` is ignored; only `.env.example` is tracked.
 
 ## Pipeline and API
+
+### Input sources
+
+Manual and automated sources share one Input Contract and feed the weekly cycle:
+
+| Step | Endpoints |
+|---|---|
+| Manual web / YouTube / text / PDF | `POST /inputs/web`, `/inputs/youtube`, `/inputs/text`, `/inputs/text/batch`, `/inputs/pdf` |
+| List, inspect, retry | `GET /inputs`, `GET /inputs/stats`, `GET /inputs/{id}`, `POST /inputs/{id}/retry` |
+| Per-category discovery settings | `GET /discovery/settings`, `GET/PUT /discovery/settings/{category_id}` |
+| Discovery runs | `POST /discovery/runs`, `GET /discovery/runs`, `GET /discovery/runs/{id}`, `GET /discovery/runs/{id}/sources` |
+| Schedule | `GET /discovery/schedule`, `POST /discovery/schedule/run-due` |
+| RSS feeds | `GET/POST /discovery/rss-feeds`, `PATCH/DELETE /discovery/rss-feeds/{id}` |
+
+Manual sources are validated and deduplicated exactly like automated ones. A manual
+submission that matches a discovered row promotes it to priority 1, preserves the
+previous discovery payload in `raw_metadata.discovery_history` and resets processing
+to `pending`.
+
+### Weekly cycle
 
 The main routes (all under `/api/v1`):
 
@@ -204,3 +235,17 @@ QC is deterministic and never calls an LLM; humans retain final authority.
   production build are the verification path in that case.
 - Background workflows run in the API process. A restart can leave a `running`
   workflow; rerunning the corresponding start endpoint is safe and idempotent.
+- YouTube quota is enforced per discovery run, not per calendar day.
+- Discovered sources store metadata plus extracted text for web pages and RSS
+  items; raw HTML is persisted only when `INPUT_STORE_RAW_HTML=true`.
+- A category's `languages` list is stored and returned but does not yet filter
+  keyword selection; keyword `language` remains the effective filter.
+- Deduplication is global: the first writer of a dedupe key owns the row, so the
+  same URL discovered under two categories stays in the first category.
+- The discovery scheduler is opt-in and in-process (`DISCOVERY_SCHEDULER_ENABLED`).
+  `POST /discovery/schedule/run-due` is the deterministic alternative for
+  external cron.
+- A YouTube `channels.list` failure discards that run's video batch instead of
+  storing partial metadata.
+- Optional YouTube data is metadata-only when `YOUTUBE_API_KEY` is unset; videos
+  are still accepted from manual URLs through the oEmbed fallback.

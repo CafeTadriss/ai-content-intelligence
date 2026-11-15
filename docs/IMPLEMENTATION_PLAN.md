@@ -24,6 +24,11 @@ suggested repository layout in SPEC.md section 17.
 | Mock LLM provider for local/dev/test | Allows deterministic full-cycle verification without a paid API key. Production selects an OpenAI-compatible provider through environment config. |
 | No authentication in MVP | Not in SPEC; the platform is internal. All review actions require a reviewer identifier for auditability. |
 | Docker Compose for backend, frontend, PostgreSQL | Required, with health checks and a persistent volume. |
+| One Input Contract for every source | `docs/INPUT_MODULES_SPEC.md` requires that manual and automated sources deliver an identical payload, so downstream modules never branch on origin. |
+| Source adapters behind protocols | YouTube Data API/oEmbed, safe HTTP extraction, PDF text extraction and RSS parsing stay replaceable and testable without network access. |
+| Global dedupe keys with a partial unique index | One row per real-world item across categories and origins; alternative is unbounded duplicate growth in `input_sources`. |
+| Manual-over-automated promotion | A human submission outranks discovery but still validates and dedupes; prior discovery context is preserved in `raw_metadata.discovery_history`. |
+| Opt-in in-process scheduler | Same persisted-runner philosophy as workflows; `run-due` gives deterministic execution without new infrastructure. |
 
 ### Business invariants
 
@@ -103,6 +108,29 @@ suggested repository layout in SPEC.md section 17.
 - Update README and this plan; production-readiness report.
 - Acceptance: all automated tests green; Compose stack documented; every SPEC Definition-of-Done item represented.
 
+### M10 — Input modules (authorized extension)
+Authorization and traceability are recorded in `docs/INPUT_MODULES_SPEC.md`
+(the user explicitly approved these modules despite SPEC 7.3/19 deferrals).
+
+- **IM1 — Contract core:** `InputContract` schema, source/method/status enums,
+  `input_sources`, `category_discovery_settings`, `rss_feeds`,
+  `source_discovery_runs`, repositories, dedupe-key helpers.
+- **IM2 — Manual input:** web URL, YouTube URL, free text (single/batch), PDF
+  upload; SSRF-safe fetch, OpenGraph/JSON-LD extraction, YouTube Data API v3 +
+  oEmbed fallback, PDF text extraction, storage adapter, `/api/v1/inputs/*`.
+- **IM3 — Automated discovery:** YouTube Latest/Popular, web search, RSS; keyword
+  grouping, per-category settings, run orchestration with quota accounting,
+  schedule/due calculation, run history, feed CRUD, `/api/v1/discovery/*`,
+  idempotent settings seed.
+- **IM4 — Frontend:** `/inputs` (four manual tabs + filtered source table),
+  `/inputs/[sourceId]` (contract detail, extracted text, retry), `/discovery`
+  (settings cards, run panel with polling, run history, RSS CRUD, schedule).
+- **IM5 — Documentation and release:** README configuration/API sections, this
+  plan, `CHANGELOG.md`, lint cleanup, final verification, `v0.3.0` tag.
+- Acceptance: identical contract for every source; manual promotion preserves
+  discovery history; dedupe enforced in the database; 213 backend tests pass;
+  frontend typecheck and production build pass; no `any` in new frontend code.
+
 ## 4. Database sequence
 
 1. `categories`, `keywords`, `courses` (M2).
@@ -113,15 +141,20 @@ suggested repository layout in SPEC.md section 17.
 6. `prompt_templates`, `content_packages`, `content_items` (M7).
 7. `quality_checks` (M8).
 8. `workflow_runs` (M3, used from M3 onward).
+9. `input_sources`, `category_discovery_settings`, `rss_feeds`,
+   `source_discovery_runs` (IM1/IM3, migration `b8f2c5d9a104`).
 
 A single initial migration is acceptable because the schema is introduced as one coherent baseline; subsequent changes use new migrations.
+The input modules were added as a separate migration rather than editing the
+baseline, per the never-modify-applied-migrations rule.
 
 ## 5. Testing strategy
 
 - Unit: normalization, scoring, approval/selection invariants, SSRF guard, brief validation, writer schemas/validators, QC, state transitions.
 - Integration: PostgreSQL persistence, Alembic upgrade/downgrade, mocked search/extraction/LLM, API contracts, idempotent re-runs.
 - End-to-end (backend): complete weekly cycle → exactly 72 content items, 30 Telegram, 14 per other channel.
-- Frontend: strict TypeScript + production build; critical flows share one typed API client.
+- Input modules: contract shape per source type, dedupe keys, manual promotion, YouTube quota guards, RSS conditional requests, SSRF blocking, PDF limits, settings/schedule math and run status aggregation — all offline and deterministic (no real network or API key required).
+- Frontend: strict TypeScript + production build; critical flows share one typed API client; discovery run polling is a single timeout chain with cleanup.
 
 ## 6. Acceptance criteria (MVP)
 
@@ -166,3 +199,19 @@ A single initial migration is acceptable because the schema is introduced as one
 | Quality Review | `/cycles/[cycleId]/quality` |
 | Course Catalog | `/courses` |
 | Writer Configuration | `/writer-config` |
+| Manual Inputs (extension) | `/inputs` |
+| Input Source Detail (extension) | `/inputs/[sourceId]` |
+| Automated Discovery (extension) | `/discovery` |
+
+## 8. Input module verification snapshot (2026-11-15)
+
+- **Backend tests:** `213 passed` in 87s against PostgreSQL with no real network calls.
+- **Lint/format:** `ruff check app tests` and `ruff format --check app tests` pass on 171 files.
+- **Migrations:** `alembic heads` → single head `b8f2c5d9a104`; tests drop, recreate and upgrade the schema.
+- **API surface:** 58 documented paths; `/api/v1/inputs/*` (9) and `/api/v1/discovery/*` (11) are new.
+- **Frontend:** `npm run typecheck` and `npm run build` pass; 18 product routes
+  compile (19 app routes including the not-found boundary), including the
+  dynamic `/inputs/[sourceId]`.
+- **Code-quality gate:** no `any` or `as unknown as` in the new input, discovery and `lib/discovery.ts` files.
+- **Deterministic providers:** YouTube, web fetch/extraction, RSS and PDF adapters are exercised through fakes; `YOUTUBE_API_KEY` is optional for tests and manual URL ingestion falls back to oEmbed.
+- **Not verified here:** live YouTube/RSS traffic and the opt-in scheduler daemon; both are configuration-gated and covered by unit tests of their decision logic.

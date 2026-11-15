@@ -9,6 +9,8 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-15
+
 ### Added
 
 - Frontend manual-input screens: `/inputs` (four tabs, result panel, filtered
@@ -17,8 +19,29 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 - Sidebar group «ورودی منابع» and dashboard input-source counters
   (manual vs automated, per type, failed).
 - Automated-discovery UI (`/discovery`): per-category settings, source toggles,
-  schedule, run trigger with polling, run history and RSS feed management —
-  planned in milestone IM4b.
+  schedule, run trigger with polling, run history and RSS feed management.
+
+### Changed
+
+- README documents the input modules, their configuration variables and the
+  full `/inputs` + `/discovery` API surface.
+- `docs/IMPLEMENTATION_PLAN.md` records milestones IM1–IM5, the new tables,
+  input-specific testing strategy and a 2026-11-15 verification snapshot.
+
+### Fixed
+
+- Added a reload of RSS feed state after a discovery run so feed status and
+  failure counters are not stale.
+- Added a manual refresh action to run history for runs started through
+  `run-due`, which are not polled by the UI.
+- Returned the recent-sources table to page 1 after a successful ingest so the
+  new row is visible.
+
+### Internal
+
+- Legacy test files were reformatted and lint-autofixed; `ruff check app tests`
+  and `ruff format --check app tests` are clean.
+- Backend suite: 213 tests. Frontend: `typecheck` and production `build` pass.
 
 ## [0.2.0] - 2026-11-15
 
