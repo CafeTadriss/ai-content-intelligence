@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 
-import { Badge, Card, EmptyState, ErrorState, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
+import { Badge, Card, EmptyState, ErrorState, InlineAlert, KeyValue, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
 import { apiGet } from "@/lib/api";
-import { CHANNEL_LABELS, CHANNEL_ORDER, faDate, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
-import type { Cycle, Dashboard, Page } from "@/lib/types";
+import { CHANNEL_LABELS, CHANNEL_ORDER, faDate, faNumber, faPercent, labelOf, SOURCE_TYPE_LABELS, STATUS_LABELS, statusTone } from "@/lib/format";
+import type { Cycle, Dashboard, InputSourceStats, Page } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
+
+const SOURCE_TYPE_KEYS = ["web", "youtube", "text", "pdf", "rss"] as const;
 
 export default function DashboardPage() {
   const cycles = useResource<Page<Cycle>>("cycles", () => apiGet<Page<Cycle>>("/cycles", { limit: 1 }));
@@ -44,12 +46,14 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
   const dashboard = useResource<Dashboard>(`dashboard:${cycle.id}`, () =>
     apiGet<Dashboard>(`/cycles/${cycle.id}/dashboard`),
   );
+  const inputStats = useResource<InputSourceStats>("input-stats", () => apiGet<InputSourceStats>("/inputs/stats"));
 
   if (dashboard.loading) return <LoadingBlock label="در حال جمع‌آوری وضعیت چرخه…" />;
   if (dashboard.error) return <ErrorState message={dashboard.error} retry={dashboard.reload} />;
   if (!dashboard.data) return <EmptyState title="داده‌ای برای این چرخه پیدا نشد." />;
 
   const data = dashboard.data;
+  const stats = inputStats.data;
   const pipeline = data.pipeline;
   const approvedTotal = Object.values(pipeline.approved).reduce((sum, value) => sum + value, 0);
   const discoveryTotal = pipeline.discovery_total;
@@ -116,6 +120,34 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
           progress={{ current: contentTotal, total: contentExpected }}
         />
       </div>
+
+      <SectionCard
+        title="منابع ورودی"
+        description="ورودی دستی در برابر کشف خودکار"
+        action={<Link className="text-link" href="/inputs">مدیریت منابع</Link>}
+      >
+        {inputStats.loading ? <LoadingBlock label="در حال خواندن آمار منابع…" /> : null}
+        {inputStats.error ? (
+          <InlineAlert tone="warning" title="آمار منابع در دسترس نیست">
+            {inputStats.error}
+          </InlineAlert>
+        ) : null}
+        {stats ? (
+          <>
+            <div className="stat-grid stat-grid-3">
+              <StatCard label="منابع دستی" value={stats.manual} tone="sky" />
+              <StatCard label="کشف خودکار" value={stats.automated} tone="violet" />
+              <StatCard label="ناموفق" value={stats.failed} tone="red" />
+            </div>
+            <div className="key-grid key-grid-one">
+              {SOURCE_TYPE_KEYS.map((key) => (
+                <KeyValue key={key} label={SOURCE_TYPE_LABELS[key] ?? key} value={faNumber(stats.by_type[key] ?? 0)} />
+              ))}
+            </div>
+            <p className="muted small">مجموع {faNumber(stats.total)} منبع ثبت‌شده</p>
+          </>
+        ) : null}
+      </SectionCard>
 
       <div className="grid-two">
         <SectionCard

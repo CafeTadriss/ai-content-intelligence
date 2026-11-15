@@ -30,12 +30,15 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Multipart bodies (FormData) must keep the browser-generated boundary,
+  // so only string (JSON) bodies get the JSON content type.
+  const hasJsonBody = typeof init?.body === "string";
   const response = await fetch(apiUrl(path), {
     ...init,
     cache: "no-store",
     headers: {
       Accept: "application/json",
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(hasJsonBody ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     },
   });
@@ -92,6 +95,14 @@ export function apiPatch<T>(path: string, body?: unknown): Promise<T> {
     method: "PATCH",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+export function apiPostForm<T>(path: string, form: FormData): Promise<T> {
+  return request<T>(path, { method: "POST", body: form });
+}
+
+export function apiDelete<T = void>(path: string): Promise<T> {
+  return request<T>(path, { method: "DELETE" });
 }
 
 function queryEntries(

@@ -379,3 +379,53 @@ export interface ApiErrorBody {
     details?: unknown;
   };
 }
+
+export type SourceTypeValue = "web" | "youtube" | "text" | "pdf" | "rss";
+export type InputMethodValue = "manual" | "automated";
+
+export interface InputSourceTimestamps {
+  submitted_at: string | null;
+  discovered_at: string | null;
+}
+
+export interface InputContract {
+  source_id: string;
+  source_type: string;
+  input_method: string;
+  priority: number;
+  category_id: string;
+  original_url: string | null;
+  canonical_url: string | null;
+  title: string | null;
+  description: string | null;
+  author: string | null;
+  publisher: string | null;
+  language: string | null;
+  thumbnail_url: string | null;
+  published_at: string | null;
+  content_updated_at: string | null;
+  raw_metadata: Record<string, unknown>;
+  raw_content: { text?: string | null; content_available?: boolean; extraction_method?: string | null } & Record<string, unknown>;
+  discovery: { discovery_method?: string | null; discovery_run_id?: string | null; matched_keywords?: string[] } & Record<string, unknown>;
+  user_metadata: { note?: string | null; tags?: string[] } & Record<string, unknown>;
+  timestamps: InputSourceTimestamps;
+  processing_status: string;
+  error: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InputSourceIngestResponse {
+  source: InputContract;
+  deduplicated: boolean;
+  upgraded: boolean;
+}
+
+export interface InputSourceStats {
+  total: number;
+  manual: number;
+  automated: number;
+  by_type: Record<string, number>;
+  by_status: Record<string, number>;
+  failed: number;
+}

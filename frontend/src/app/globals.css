@@ -1046,6 +1046,13 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 
+button.cycle-tab {
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
 /* ---------- Cycles ---------- */
 
 .cycle-list {

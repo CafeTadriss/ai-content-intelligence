@@ -98,3 +98,75 @@ export function statusTone(status: string): Tone {
   if (["partial", "needs_review", "changes_requested"].includes(status)) return "amber";
   return "neutral";
 }
+
+export const SOURCE_TYPE_LABELS: Record<string, string> = {
+  web: "صفحه وب",
+  youtube: "یوتیوب",
+  text: "متن آزاد",
+  pdf: "فایل PDF",
+  rss: "فید RSS",
+};
+
+export const INPUT_METHOD_LABELS: Record<string, string> = {
+  manual: "ورود دستی",
+  automated: "کشف خودکار",
+};
+
+export const PROCESSING_STATUS_LABELS: Record<string, string> = {
+  pending: "در انتظار پردازش",
+  processing: "در حال پردازش",
+  success: "پردازش‌شده",
+  partial_success: "پردازش ناقص",
+  failed: "ناموفق",
+  no_extractable_text: "بدون متن قابل استخراج",
+  unavailable: "در دسترس نیست",
+  duplicate: "تکراری",
+};
+
+export function sourceTypeTone(value: string): Tone {
+  switch (value) {
+    case "web":
+      return "sky";
+    case "youtube":
+      return "rose";
+    case "text":
+      return "violet";
+    case "pdf":
+      return "amber";
+    case "rss":
+      return "green";
+    default:
+      return "neutral";
+  }
+}
+
+export function inputMethodTone(value: string): Tone {
+  switch (value) {
+    case "manual":
+      return "sky";
+    case "automated":
+      return "violet";
+    default:
+      return "neutral";
+  }
+}
+
+export function processingStatusTone(value: string): Tone {
+  switch (value) {
+    case "success":
+      return "green";
+    case "partial_success":
+    case "no_extractable_text":
+      return "amber";
+    case "failed":
+    case "unavailable":
+      return "red";
+    case "processing":
+      return "sky";
+    case "duplicate":
+      return "violet";
+    case "pending":
+    default:
+      return "neutral";
+  }
+}

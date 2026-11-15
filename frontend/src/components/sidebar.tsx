@@ -21,6 +21,10 @@ const NAV_GROUPS = [
     ],
   },
   {
+    title: "ورودی منابع",
+    links: [{ href: "/inputs", label: "منابع دستی", icon: "⤓" }],
+  },
+  {
     title: "تنظیمات تولید",
     links: [{ href: "/writer-config", label: "پیکربندی نویسنده‌ها", icon: "✎" }],
   },
