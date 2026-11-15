@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.catalog import Category
@@ -12,7 +13,6 @@ from app.models.discovery import DiscoveryCycle, Topic, TopicSource
 from app.models.editorial import ContentSelection, TopicApproval
 from app.models.enums import (
     ApprovalDecision,
-    ContentPackageStatus,
     DiscoveryCycleStatus,
     ResearchRunStatus,
     SelectionType,
@@ -20,7 +20,6 @@ from app.models.enums import (
 )
 from app.models.research import ResearchBrief, ResearchRun
 from app.services.topic_processing import normalize_title
-from sqlalchemy import select
 
 
 @dataclass
@@ -107,9 +106,7 @@ def _brief(db: Session, topic: Topic) -> ResearchBrief:
             f"منابع ارائه‌شده درباره‌ی {topic.title} توضیح می‌دهند که این موضوع برای مخاطب "
             "کافه‌تدریس کاربردی است و می‌توان آن را با یک تمرین کوچک شروع کرد."
         ),
-        why_matters=(
-            f"{topic.title} به یک مهارت کاربردی در برنامه‌ی تحریریه‌ی کافه‌تدریس وصل می‌شود."
-        ),
+        why_matters=(f"{topic.title} به یک مهارت کاربردی در برنامه‌ی تحریریه‌ی کافه‌تدریس وصل می‌شود."),
         key_facts=[
             {
                 "statement": f"منبع شماره‌ی ۱ درباره‌ی {topic.title} اطلاعات پایه‌ای ارائه می‌کند.",
@@ -167,13 +164,9 @@ def bootstrap_approved_cycle(db: Session) -> ApprovedCycle:
     db.add(cycle)
     db.flush()
 
-    ai_topics = [
-        _topic(db, cycle, ai, f"موضوع هوش مصنوعی شماره‌ی {index}", 90.0 - index)
-        for index in range(1, 16)
-    ]
+    ai_topics = [_topic(db, cycle, ai, f"موضوع هوش مصنوعی شماره‌ی {index}", 90.0 - index) for index in range(1, 16)]
     academic_topics = [
-        _topic(db, cycle, academic, f"روش مطالعه‌ی شماره‌ی {index}", 88.0 - index)
-        for index in range(1, 16)
+        _topic(db, cycle, academic, f"روش مطالعه‌ی شماره‌ی {index}", 88.0 - index) for index in range(1, 16)
     ]
 
     # Pending candidates keep the 60-candidate discovery picture realistic.

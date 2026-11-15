@@ -19,7 +19,7 @@ from app.services.research import ResearchService
 from app.services.selections import SelectionService
 
 
-def _workflow(db, cycle_id, workflow_type: str) -> WorkflowRun:  # noqa: ANN001
+def _workflow(db, cycle_id, workflow_type: str) -> WorkflowRun:
     workflow = WorkflowRun(
         workflow_type=workflow_type,
         discovery_cycle_id=cycle_id,
@@ -68,8 +68,7 @@ def test_full_weekly_cycle_produces_72_items(
 
     approvals = ApprovalService(db)
     decisions = [
-        ApprovalDecisionInput(topic_id=topic.id, decision="approved")
-        for topic in [*ai_topics, *academic_topics]
+        ApprovalDecisionInput(topic_id=topic.id, decision="approved") for topic in [*ai_topics, *academic_topics]
     ]
     approval_status = approvals.submit(
         cycle.id,
@@ -129,9 +128,7 @@ def test_full_weekly_cycle_produces_72_items(
     }
 
     approved_ids = {topic.id for topic in [*ai_topics, *academic_topics]}
-    telegram_ids = {
-        item.topic_id for item in items if item.channel == ContentChannel.TELEGRAM.value
-    }
+    telegram_ids = {item.topic_id for item in items if item.channel == ContentChannel.TELEGRAM.value}
     assert telegram_ids == approved_ids
 
     reels_ids = {item.topic_id for item in items if item.channel == ContentChannel.INSTAGRAM_REELS.value}

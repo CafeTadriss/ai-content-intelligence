@@ -12,7 +12,7 @@ from app.services.content import ContentGenerationService
 from app.services.quality import QualityControlService
 
 
-def _workflow(db, cycle_id, workflow_type: str) -> WorkflowRun:  # noqa: ANN001
+def _workflow(db, cycle_id, workflow_type: str) -> WorkflowRun:
     workflow = WorkflowRun(
         workflow_type=workflow_type,
         discovery_cycle_id=cycle_id,
@@ -36,9 +36,7 @@ def test_generation_derives_exactly_72_items(db, approved_cycle) -> None:
     assert result.counts["failed"] == 0
 
     counts = dict(
-        db.execute(
-            select(ContentItem.channel, func.count(ContentItem.id)).group_by(ContentItem.channel)
-        ).all()
+        db.execute(select(ContentItem.channel, func.count(ContentItem.id)).group_by(ContentItem.channel)).all()
     )
     assert counts == {
         ContentChannel.TELEGRAM.value: 30,
@@ -59,9 +57,7 @@ def test_generation_derives_exactly_72_items(db, approved_cycle) -> None:
         "youtube",
     }
 
-    telegram_topics = {
-        item.topic_id for item in items if item.channel == ContentChannel.TELEGRAM.value
-    }
+    telegram_topics = {item.topic_id for item in items if item.channel == ContentChannel.TELEGRAM.value}
     assert telegram_topics == {topic.id for topic in approved_cycle.approved}
 
     blog_topics = {item.topic_id for item in items if item.channel == ContentChannel.BLOG.value}

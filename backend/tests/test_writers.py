@@ -26,14 +26,12 @@ def make_context(slug: str = "ai", name: str = "هوش مصنوعی") -> WriterC
             "کافه‌تدریس کاربردی است و می‌توان آن را با یک تمرین کوچک شروع کرد."
         ),
         why_matters=f"{title} به یک مهارت کاربردی در برنامه‌ی هفته وصل می‌شود.",
-        key_facts=[
-            {"statement": f"منبع شماره‌ی ۱ درباره‌ی {title} اطلاعات پایه‌ای ارائه می‌کند.", "source_indexes": [1]}
-        ],
+        key_facts=[{"statement": f"منبع شماره‌ی ۱ درباره‌ی {title} اطلاعات پایه‌ای ارائه می‌کند.", "source_indexes": [1]}],
         claims=[{"statement": f"منابع، ارتباط {title} با نیاز مخاطب را نشان می‌دهند.", "source_indexes": [1]}],
         evidence=[{"statement": f"شواهد منبع درباره‌ی {title} قابل استفاده است.", "source_indexes": [1]}],
         examples=[f"یک مثال عملی برای {title}."],
         statistics=[],
-        audience_questions=[f"{title} چیست؟", f"چطور شروع کنیم؟"],
+        audience_questions=[f"{title} چیست؟", "چطور شروع کنیم؟"],
         content_angle=f"راهنمای عملی {title}.",
         suggested_cta="یک قدم کوچک بردارید و نتیجه را یادداشت کنید.",
         sources=[

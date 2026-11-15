@@ -7,11 +7,11 @@ import pytest
 from app.providers.fetch.safe_http import FetchError, SafeWebFetcher
 
 
-def _resolver_public(host, port, *, type):  # noqa: ANN001, A002
+def _resolver_public(host, port, *, type):
     return [(2, 1, 6, "", ("93.184.216.34", port))]
 
 
-def _resolver_private(host, port, *, type):  # noqa: ANN001, A002
+def _resolver_private(host, port, *, type):
     return [(2, 1, 6, "", ("10.0.0.5", port))]
 
 

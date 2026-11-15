@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from sqlalchemy import inspect, text, func, select
+from sqlalchemy import func, inspect, select, text
 
 from app.models.catalog import Category, Course, Keyword
 from app.models.content import PromptTemplate
 from app.seed import seed_all
 
 
-def test_alembic_head_creates_complete_schema(db) -> None:  # noqa: ANN001
+def test_alembic_head_creates_complete_schema(db) -> None:
     inspector = inspect(db.get_bind())
     tables = set(inspector.get_table_names())
     expected = {
@@ -36,7 +36,7 @@ def test_alembic_head_creates_complete_schema(db) -> None:  # noqa: ANN001
     assert db.scalar(text("SELECT version_num FROM alembic_version")) is not None
 
 
-def test_seed_is_idempotent_and_matches_spec_counts(db) -> None:  # noqa: ANN001
+def test_seed_is_idempotent_and_matches_spec_counts(db) -> None:
     first = seed_all(db)
     assert first.categories_created == 2
     assert first.keywords_created == 58

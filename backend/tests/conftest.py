@@ -14,18 +14,18 @@ os.environ.setdefault("LLM_PROVIDER", "mock")
 os.environ.setdefault("LOG_JSON", "false")
 os.environ.setdefault("DISCOVERY_REQUEST_DELAY_SECONDS", "0")
 
-from alembic import command  # noqa: E402
-from alembic.config import Config  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
-from app.core.config import get_settings  # noqa: E402
-from app.db.base import Base  # noqa: E402
-from app.db.session import SessionLocal, engine  # noqa: E402
-from app.main import app  # noqa: E402
-from app.providers.search.base import SearchResult  # noqa: E402
-from tests.factories import bootstrap_approved_cycle  # noqa: E402
+from app.core.config import get_settings
+from app.db.base import Base
+from app.db.session import SessionLocal, engine
+from app.main import app
+from app.providers.search.base import SearchResult
+from tests.factories import bootstrap_approved_cycle
 
 get_settings.cache_clear()
 
@@ -124,11 +124,11 @@ def _truncate_database() -> None:
         connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
 
 
-def pytest_configure(config) -> None:  # noqa: ANN001
+def pytest_configure(config) -> None:
     _reset_database()
 
 
-def pytest_sessionfinish(session, exitstatus) -> None:  # noqa: ANN001
+def pytest_sessionfinish(session, exitstatus) -> None:
     engine.dispose()
 
 
