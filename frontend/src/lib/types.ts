@@ -429,3 +429,112 @@ export interface InputSourceStats {
   by_status: Record<string, number>;
   failed: number;
 }
+
+export interface KeywordProjection {
+  id: string;
+  keyword: string;
+  language: string;
+  target_source: string;
+  is_active: boolean;
+}
+
+export interface DiscoveryScheduleRead {
+  frequency: string;
+  interval_hours: number;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  due: boolean;
+}
+
+export interface DiscoverySettings {
+  category_id: string;
+  category_slug: string;
+  category_name: string;
+  enabled: boolean;
+  languages: string[];
+  keywords: KeywordProjection[];
+  sources: Record<string, { enabled: boolean }>;
+  domains: string[];
+  schedule: DiscoveryScheduleRead;
+  max_results: number;
+  lookback_days: number;
+}
+
+export interface DiscoverySettingsUpdate {
+  enabled?: boolean;
+  languages?: string[];
+  sources?: Record<string, { enabled: boolean }>;
+  domains?: string[];
+  schedule_frequency?: "daily" | "weekly" | "monthly";
+  schedule_interval_hours?: number;
+  max_results?: number;
+  lookback_days?: number;
+}
+
+export interface DiscoveryRun {
+  id: string;
+  label: string;
+  status: string;
+  trigger: string;
+  category_ids: string[];
+  sources_requested: string[];
+  stats: Record<string, unknown>;
+  errors: Array<Record<string, unknown>>;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface ScheduleCategory {
+  category_id: string;
+  category_slug: string;
+  category_name: string;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  due: boolean;
+  active_run_id: string | null;
+}
+
+export interface ScheduleOverview {
+  categories: ScheduleCategory[];
+}
+
+export interface RunDueResponse {
+  runs: DiscoveryRun[];
+  skipped: Array<Record<string, unknown>>;
+}
+
+export interface RssFeed {
+  id: string;
+  category_id: string;
+  feed_url: string;
+  source_name: string;
+  enabled: boolean;
+  check_interval_minutes: number;
+  max_items: number;
+  last_checked_at: string | null;
+  etag: string | null;
+  last_modified: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  consecutive_failures: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RssFeedCreate {
+  category_id: string;
+  feed_url: string;
+  source_name: string;
+  enabled?: boolean;
+  check_interval_minutes?: number;
+  max_items?: number;
+}
+
+export interface RssFeedUpdate {
+  source_name?: string;
+  enabled?: boolean;
+  check_interval_minutes?: number;
+  max_items?: number;
+}

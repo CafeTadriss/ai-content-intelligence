@@ -170,3 +170,49 @@ export function processingStatusTone(value: string): Tone {
       return "neutral";
   }
 }
+
+export const DISCOVERY_SOURCE_LABELS: Record<string, string> = {
+  youtube_latest: "یوتیوب تازه‌ترین",
+  youtube_popular: "یوتیوب محبوب",
+  web_search: "جست‌وجوی وب",
+  rss: "فید RSS",
+};
+
+export const DISCOVERY_SOURCE_ORDER = ["youtube_latest", "youtube_popular", "web_search", "rss"] as const;
+
+export const TRIGGER_LABELS: Record<string, string> = {
+  manual: "دستی",
+  scheduled: "زمان‌بندی‌شده",
+};
+
+export const FREQUENCY_LABELS: Record<string, string> = {
+  daily: "روزانه",
+  weekly: "هفتگی",
+  monthly: "ماهانه",
+};
+
+export const RSS_STATUS_LABELS: Record<string, string> = {
+  ok: "سالم",
+  not_modified: "بدون تغییر",
+  error: "خطا",
+};
+
+export const SKIP_REASON_LABELS: Record<string, string> = {
+  not_due: "سررسید نشده",
+  disabled: "غیرفعال",
+  active_run: "اجرای فعال",
+  no_sources: "بدون منبع فعال",
+};
+
+export function rssStatusTone(value: string | null | undefined): Tone {
+  switch (value) {
+    case "ok":
+      return "green";
+    case "not_modified":
+      return "neutral";
+    case "error":
+      return "red";
+    default:
+      return "neutral";
+  }
+}
