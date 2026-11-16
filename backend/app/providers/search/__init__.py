@@ -14,6 +14,7 @@ def build_search_provider(settings: Settings) -> SearchProvider:
             region=settings.search_region,
             safesearch=settings.search_safesearch,
             user_agent=settings.fetch_user_agent,
+            proxy_url=settings.search_proxy_url,
         )
     raise ValueError(f"Unsupported discovery provider: {settings.discovery_provider}")
 

@@ -32,11 +32,13 @@ class DuckDuckGoSearchProvider:
         region: str = "wt-wt",
         safesearch: str = "moderate",
         user_agent: str = "Mozilla/5.0 (compatible; CafeTadrisBot/1.0)",
+        proxy_url: str = "",
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.region = region
         self.safesearch = safesearch
         self.user_agent = user_agent
+        self.proxy_url = proxy_url.strip()
 
     def search(
         self,
@@ -64,7 +66,10 @@ class DuckDuckGoSearchProvider:
     def _search_with_ddgs(self, query: str, *, max_results: int) -> list[SearchResult]:
         from ddgs import DDGS
 
-        with DDGS(timeout=int(self.timeout_seconds)) as ddgs:
+        kwargs: dict[str, Any] = {"timeout": int(self.timeout_seconds)}
+        if self.proxy_url:
+            kwargs["proxy"] = self.proxy_url
+        with DDGS(**kwargs) as ddgs:
             raw_results: list[dict[str, Any]] = list(
                 ddgs.text(
                     query,
@@ -95,7 +100,11 @@ class DuckDuckGoSearchProvider:
 
     def _search_html(self, query: str, *, max_results: int) -> list[SearchResult]:
         headers = {"User-Agent": self.user_agent, "Accept-Language": "en-US,en;q=0.8"}
-        with httpx.Client(timeout=self.timeout_seconds, headers=headers) as client:
+        client_kwargs: dict[str, Any] = {"timeout": self.timeout_seconds, "headers": headers}
+        if self.proxy_url:
+            # A local MITM proxy typically uses a self-signed certificate.
+            client_kwargs.update({"proxy": self.proxy_url, "verify": False})
+        with httpx.Client(**client_kwargs) as client:
             response = client.get(_HTML_ENDPOINT, params={"q": query, "kl": self.region})
             response.raise_for_status()
 
@@ -142,4 +151,5 @@ def build_search_provider(settings) -> DuckDuckGoSearchProvider:  # type: ignore
         timeout_seconds=settings.search_timeout_seconds,
         region=settings.search_region,
         safesearch=settings.search_safesearch,
+        proxy_url=getattr(settings, "search_proxy_url", "") or "",
     )

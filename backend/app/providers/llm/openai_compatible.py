@@ -67,9 +67,12 @@ class OpenAICompatibleLLMProvider:
                 payload["response_format"] = response_format
             started = time.perf_counter()
             try:
+                proxy = self.settings.llm_proxy_url if self.settings.llm_proxy_url else None
                 with httpx.Client(
                     timeout=httpx.Timeout(self.settings.llm_timeout_seconds),
                     trust_env=False,
+                    proxy=proxy,
+                    verify=False,
                 ) as client:
                     response = client.post(
                         self._url,

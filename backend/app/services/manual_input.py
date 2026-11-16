@@ -167,6 +167,7 @@ class ManualInputService:
             api_key,
             self.settings.youtube_api_base_url,
             self.settings.youtube_timeout_seconds,
+            proxy_url=self.settings.youtube_proxy_url or None,
         )
         return self._youtube
 
@@ -175,6 +176,7 @@ class ManualInputService:
             self._oembed = YouTubeOEmbedProvider(
                 self.settings.youtube_oembed_url,
                 self.settings.youtube_timeout_seconds,
+                proxy_url=self.settings.youtube_proxy_url or None,
             )
         return self._oembed
 

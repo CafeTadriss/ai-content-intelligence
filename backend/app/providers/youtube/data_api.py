@@ -82,11 +82,13 @@ class YouTubeDataApiProvider:
         api_key: SecretStr | str,
         base_url: str,
         timeout_seconds: float,
+        proxy_url: str | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         self._api_key = api_key if isinstance(api_key, SecretStr) else SecretStr(str(api_key))
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self._proxy_url = proxy_url or ""
         self._client = client
         # ``last_quota_units`` describes the most recent public call.
         # ``quota_units_used`` is a monotonic estimate for the provider lifetime.
@@ -181,7 +183,13 @@ class YouTubeDataApiProvider:
     def _request(self, path: str, params: dict[str, str]) -> dict[str, Any]:
         query = dict(params)
         query["key"] = self._api_key.get_secret_value()
-        client = self._client or httpx.Client(timeout=httpx.Timeout(self.timeout_seconds), trust_env=False)
+        proxy = self._proxy_url if self._proxy_url else None
+        client = self._client or httpx.Client(
+            timeout=httpx.Timeout(self.timeout_seconds),
+            trust_env=False,
+            proxy=proxy,
+            verify=False,
+        )
         try:
             response = client.get(f"{self.base_url}{path}", params=query)
         except httpx.TimeoutException:
@@ -191,11 +199,24 @@ class YouTubeDataApiProvider:
                 details={"provider": "youtube", "reason": "timeout"},
             ) from None
         except httpx.HTTPError as exc:
-            logger.warning("youtube_request_failed", extra={"extra_fields": {"error": type(exc).__name__}})
+            reason = "proxy_error" if isinstance(exc, httpx.ProxyError) else "transport_error"
+            logger.warning(
+                "youtube_request_failed",
+                extra={"extra_fields": {"error": type(exc).__name__, "reason": reason, "proxy": bool(proxy)}},
+            )
             raise ProviderError(
                 "YouTube API is unavailable",
                 code="youtube_unavailable",
-                details={"provider": "youtube", "reason": "transport_error"},
+                details={
+                    "provider": "youtube",
+                    "reason": reason,
+                    "proxy_configured": bool(proxy),
+                    "hint": (
+                        "Set YOUTUBE_PROXY_URL if this network cannot reach YouTube directly"
+                        if not proxy
+                        else "Check that the configured YOUTUBE_PROXY_URL is reachable"
+                    ),
+                },
             ) from None
         finally:
             if self._client is None:

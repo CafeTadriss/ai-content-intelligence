@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     discovery_scheduler_tick_seconds: int = 300
     discovery_active_run_timeout_hours: int = 6
 
+    # Proxy support (optional — when empty, requests go direct with verify=True)
+    llm_proxy_url: str = ""
+    youtube_proxy_url: str = ""
+    search_proxy_url: str = ""
+
     # RSS ingestion
     rss_user_agent: str = "CafeTadrisFeedBot/1.0 (+https://cafetadris.com)"
 
@@ -80,6 +85,18 @@ class Settings(BaseSettings):
     # Local file storage for uploaded PDFs and optionally raw HTML
     storage_backend: Literal["local"] = "local"
     storage_root: str = "var/storage"
+
+    # Vector duplicate detection (pgvector)
+    embedding_provider: Literal["auto", "local", "openai"] = "auto"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_api_key: SecretStr | None = None
+    embedding_base_url: str = ""
+    embedding_dimensions: int = 1536
+    duplicate_similarity_threshold: float = 0.86
+    duplicate_title_overlap_threshold: float = 0.6
+    duplicate_angle_overlap_threshold: float = 0.45
+    duplicate_max_results: int = 5
+    vector_loader_file: str = "data/ai.json"
 
     # Research + safe fetching
     research_sources_per_topic: int = 5
