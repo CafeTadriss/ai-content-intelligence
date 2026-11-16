@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import BusinessRuleError, ConflictError, NotFoundError
-from app.domain.rules import APPROVAL_TARGET_ACADEMIC, APPROVAL_TARGET_AI
 from app.models.enums import (
     DiscoveryCycleStatus,
     WorkflowStatus,
@@ -25,6 +24,7 @@ from app.repositories.discovery import (
     WorkflowRunRepository,
 )
 from app.services.discovery import DiscoveryService
+from app.services.runtime_settings import RuntimeSettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +76,12 @@ class WorkflowService:
             slug = topic.category.slug if topic.category else ""
             if slug in counts:
                 counts[slug] += 1
-        if counts["ai"] != APPROVAL_TARGET_AI or counts["academic"] != APPROVAL_TARGET_ACADEMIC:
+        required = RuntimeSettingsService(self.db).approval_targets()
+        if counts["ai"] != required["ai"] or counts["academic"] != required["academic"]:
             raise BusinessRuleError(
-                "Research requires exactly 15 approved AI and 15 approved Academic topics",
-                details={"approved": counts},
+                f"Research requires exactly {required['ai']} approved AI and "
+                f"{required['academic']} approved Academic topics",
+                details={"approved": counts, "required": required},
             )
 
         active = self.workflows.active_for(workflow_type=WorkflowType.RESEARCH.value, cycle_id=cycle_id)

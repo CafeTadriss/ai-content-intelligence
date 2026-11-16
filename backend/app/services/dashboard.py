@@ -8,15 +8,6 @@ from collections import Counter
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
-from app.domain.rules import (
-    APPROVAL_TARGET_ACADEMIC,
-    APPROVAL_TARGET_AI,
-    DISCOVERY_TARGET_TOTAL,
-    LONG_FORM_TARGET_ACADEMIC,
-    LONG_FORM_TARGET_AI,
-    REELS_TARGET_ACADEMIC,
-    REELS_TARGET_AI,
-)
 from app.models.enums import SelectionType
 from app.providers.llm.mock import MockLLMProvider
 from app.repositories.discovery import DiscoveryCycleRepository, TopicRepository, WorkflowRunRepository
@@ -31,6 +22,7 @@ from app.schemas.content import (
 from app.schemas.workflows import WorkflowRead
 from app.services.content import ContentGenerationService
 from app.services.quality import QualityControlService
+from app.services.runtime_settings import RuntimeSettingsService
 
 
 class DashboardService:
@@ -50,6 +42,11 @@ class DashboardService:
         all_topics = self.topics.list_for_cycle(cycle_id)
         approved = self.topics.list_approved(cycle_id)
         approved_counts = Counter(topic.category.slug if topic.category else "unknown" for topic in approved)
+        runtime = RuntimeSettingsService(self.db)
+        limits = runtime.get_limits()
+        approval_expected = runtime.approval_targets()
+        reels_expected = runtime.selection_targets(SelectionType.REELS.value)
+        long_form_expected = runtime.selection_targets(SelectionType.LONG_FORM.value)
 
         reels_rows = self.selections.list_for_cycle(cycle_id, SelectionType.REELS.value)
         long_form_rows = self.selections.list_for_cycle(cycle_id, SelectionType.LONG_FORM.value)
@@ -78,13 +75,13 @@ class DashboardService:
 
         pipeline = DashboardPipelineRead(
             discovery_total=len(all_topics),
-            discovery_expected=DISCOVERY_TARGET_TOTAL,
+            discovery_expected=limits["discovery_target_ai"] + limits["discovery_target_academic"],
             approved={slug: approved_counts.get(slug, 0) for slug in ("ai", "academic")},
-            approval_expected={"ai": APPROVAL_TARGET_AI, "academic": APPROVAL_TARGET_ACADEMIC},
+            approval_expected=approval_expected,
             reels={slug: reels_counts.get(slug, 0) for slug in ("ai", "academic")},
-            reels_expected={"ai": REELS_TARGET_AI, "academic": REELS_TARGET_ACADEMIC},
+            reels_expected=reels_expected,
             long_form={slug: long_form_counts.get(slug, 0) for slug in ("ai", "academic")},
-            long_form_expected={"ai": LONG_FORM_TARGET_AI, "academic": LONG_FORM_TARGET_ACADEMIC},
+            long_form_expected=long_form_expected,
             research_completed=research_completed,
             research_expected=len(approved),
         )

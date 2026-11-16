@@ -60,6 +60,45 @@ class InputSourceRepository:
         stmt = select(InputSource).where(*filters).order_by(InputSource.created_at.desc()).limit(limit).offset(offset)
         return list(self.db.scalars(stmt)), total
 
+    def list_for_cycle(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_id: uuid.UUID | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[InputSource], int]:
+        """Sources explicitly attached to a cycle (manual or via a tool)."""
+        condition = InputSource.discovery["cycle_id"].astext == str(cycle_id)
+        filters = [condition]
+        if category_id is not None:
+            filters.append(InputSource.category_id == category_id)
+        total = int(self.db.scalar(select(func.count()).select_from(InputSource).where(*filters)) or 0)
+        stmt = (
+            select(InputSource)
+            .where(*filters)
+            .order_by(InputSource.priority.asc(), InputSource.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(self.db.scalars(stmt)), total
+
+    def list_pending_for_category(
+        self,
+        category_id: uuid.UUID,
+        *,
+        limit: int = 100,
+    ) -> list[InputSource]:
+        """Pending sources for one category, manual (priority 1) first."""
+        stmt = (
+            select(InputSource)
+            .where(InputSource.category_id == category_id)
+            .where(InputSource.processing_status == "pending")
+            .order_by(InputSource.priority.asc(), InputSource.created_at.asc())
+            .limit(limit)
+        )
+        return list(self.db.scalars(stmt))
+
     def list_by_run_label(
         self,
         label: str,

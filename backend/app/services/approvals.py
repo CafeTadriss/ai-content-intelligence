@@ -23,6 +23,7 @@ from app.schemas.approvals import (
     ApprovalSubmitRequest,
     ApprovalValidationRead,
 )
+from app.services.runtime_settings import RuntimeSettingsService
 
 REQUIRED_APPROVALS = {"ai": APPROVAL_TARGET_AI, "academic": APPROVAL_TARGET_ACADEMIC}
 
@@ -37,6 +38,7 @@ _DECISION_TO_TOPIC_STATUS = {
 class ApprovalValidation:
     valid: bool
     approved: dict[str, int]
+    required: dict[str, int] = field(default_factory=lambda: dict(REQUIRED_APPROVALS))
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -47,7 +49,7 @@ class ApprovalValidation:
     def as_read(self) -> ApprovalValidationRead:
         return ApprovalValidationRead(
             valid=self.valid,
-            required=dict(REQUIRED_APPROVALS),
+            required=dict(self.required),
             approved=dict(self.approved),
             total_approved=self.total_approved,
             errors=self.errors,
@@ -62,6 +64,14 @@ class ApprovalService:
         self.topics = TopicRepository(db)
         self.approvals = TopicApprovalRepository(db)
         self.selections = ContentSelectionRepository(db)
+        self.runtime = RuntimeSettingsService(db)
+
+    def _required(self) -> dict[str, int]:
+        """Approval targets, adjustable from the writer-config screen."""
+        try:
+            return self.runtime.approval_targets()
+        except Exception:
+            return dict(REQUIRED_APPROVALS)
 
     def validate(self, cycle_id: uuid.UUID, payload: ApprovalSubmitRequest) -> ApprovalValidation:
         cycle = self.cycles.get(cycle_id)
@@ -71,6 +81,7 @@ class ApprovalService:
         cycle_topics = self.topics.list_for_cycle(cycle_id)
         topic_by_id = {topic.id: topic for topic in cycle_topics}
         existing = {approval.topic_id: approval for approval in self.approvals.list_for_cycle(cycle_id)}
+        required = self._required()
 
         errors: list[str] = []
         warnings: list[str] = []
@@ -102,11 +113,11 @@ class ApprovalService:
                 # Undecided candidates do not count towards any decision bucket.
                 continue
 
-        approved = self._count_by_category(cycle_topics, effective, ApprovalDecision.APPROVED)
-        for slug, required in REQUIRED_APPROVALS.items():
+        approved = self._count_by_category(cycle_topics, effective, ApprovalDecision.APPROVED, required)
+        for slug, target in required.items():
             actual = approved.get(slug, 0)
-            if actual != required:
-                errors.append(f"Category '{slug}' requires exactly {required} approved topics; {actual} are approved.")
+            if actual != target:
+                errors.append(f"Category '{slug}' requires exactly {target} approved topics; {actual} are approved.")
 
         # Approved topics must have been scored and be eligible for approval.
         for topic_id, decision in incoming.items():
@@ -139,16 +150,17 @@ class ApprovalService:
                     "Reels or Long-form selection. Update those selections first."
                 )
 
-        for slug, required in REQUIRED_APPROVALS.items():
+        for slug, target in required.items():
             category_approved = approved.get(slug, 0)
-            if category_approved > required:
-                warnings.append(f"Category '{slug}' has {category_approved} approvals; only {required} are allowed.")
-            elif category_approved < required:
-                warnings.append(f"Category '{slug}' is short by {required - category_approved} approved topic(s).")
+            if category_approved > target:
+                warnings.append(f"Category '{slug}' has {category_approved} approvals; only {target} are allowed.")
+            elif category_approved < target:
+                warnings.append(f"Category '{slug}' is short by {target - category_approved} approved topic(s).")
 
         return ApprovalValidation(
             valid=not errors,
             approved=approved,
+            required=required,
             errors=errors,
             warnings=warnings,
         )
@@ -193,6 +205,7 @@ class ApprovalService:
         if cycle is None:
             raise NotFoundError("Discovery cycle not found")
 
+        required = self._required()
         topics = self.topics.list_for_cycle(cycle_id)
         approvals = self.approvals.list_for_cycle(cycle_id)
         approval_by_id = {approval.topic_id: approval for approval in approvals}
@@ -223,15 +236,15 @@ class ApprovalService:
                 )
             )
 
-        approved = {slug: counts["approved"].get(slug, 0) for slug in REQUIRED_APPROVALS}
-        complete = all(approved[slug] == target for slug, target in REQUIRED_APPROVALS.items())
+        approved = {slug: counts["approved"].get(slug, 0) for slug in required}
+        complete = all(approved[slug] == target for slug, target in required.items())
         return ApprovalStatusRead(
             cycle_id=cycle_id,
-            required=dict(REQUIRED_APPROVALS),
+            required=dict(required),
             approved=approved,
-            rejected={slug: counts["rejected"].get(slug, 0) for slug in REQUIRED_APPROVALS},
-            needs_review={slug: counts["needs_review"].get(slug, 0) for slug in REQUIRED_APPROVALS},
-            pending={slug: counts["pending"].get(slug, 0) for slug in REQUIRED_APPROVALS},
+            rejected={slug: counts["rejected"].get(slug, 0) for slug in required},
+            needs_review={slug: counts["needs_review"].get(slug, 0) for slug in required},
+            pending={slug: counts["pending"].get(slug, 0) for slug in required},
             total_approved=sum(approved.values()),
             is_complete=complete,
             approvals=reads,
@@ -242,9 +255,10 @@ class ApprovalService:
         topics: list[Topic],
         effective: dict[uuid.UUID, ApprovalDecision],
         decision: ApprovalDecision,
+        required: dict[str, int],
     ) -> dict[str, int]:
         counts: Counter[str] = Counter()
         for topic in topics:
             if effective.get(topic.id) == decision:
                 counts[topic.category.slug if topic.category else "unknown"] += 1
-        return {slug: counts.get(slug, 0) for slug in REQUIRED_APPROVALS}
+        return {slug: counts.get(slug, 0) for slug in required}

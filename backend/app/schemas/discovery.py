@@ -14,8 +14,8 @@ from app.schemas.workflows import WorkflowRead
 
 
 class DiscoveryCycleCreate(BaseModel):
-    target_ai_count: int = Field(default=30, ge=1, le=500)
-    target_academic_count: int = Field(default=30, ge=1, le=500)
+    target_ai_count: int | None = Field(default=None, ge=1, le=500)
+    target_academic_count: int | None = Field(default=None, ge=1, le=500)
 
 
 class DiscoveryCycleRead(ORMModel):

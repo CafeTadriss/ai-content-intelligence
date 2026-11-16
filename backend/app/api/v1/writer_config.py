@@ -1,15 +1,19 @@
-"""Read-only writer and prompt configuration endpoints."""
+"""Writer, prompt and runtime-limit configuration endpoints."""
 
 from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.api.deps import get_db
 from app.core.config import get_settings
 from app.prompts import WRITERS_ROOT, read_writer_prompt
+from app.services.runtime_settings import LIMIT_BOUNDS, RuntimeSettingsService
 
 router = APIRouter(tags=["writer-config"])
 
@@ -50,6 +54,27 @@ class WriterConfigPage(BaseModel):
     model: str
     shared_prompt_files: list[PromptFileRead]
     writers: list[WriterConfigRead]
+    limits: dict[str, int]
+
+
+class RuntimeLimitsRead(BaseModel):
+    values: dict[str, int]
+    bounds: dict[str, list[int]]
+
+
+class RuntimeLimitsUpdate(BaseModel):
+    discovery_target_ai: int | None = Field(default=None)
+    discovery_target_academic: int | None = Field(default=None)
+    discovery_results_per_keyword: int | None = Field(default=None)
+    discovery_max_queries_per_category: int | None = Field(default=None)
+    approval_target_ai: int | None = Field(default=None)
+    approval_target_academic: int | None = Field(default=None)
+    reels_target_ai: int | None = Field(default=None)
+    reels_target_academic: int | None = Field(default=None)
+    long_form_target_ai: int | None = Field(default=None)
+    long_form_target_academic: int | None = Field(default=None)
+    discovery_processes: int | None = Field(default=None)
+    content_processes: int | None = Field(default=None)
 
 
 def _prompt_file(relative_path: str) -> PromptFileRead:
@@ -62,8 +87,9 @@ def _prompt_file(relative_path: str) -> PromptFileRead:
 
 
 @router.get("/writer-config", response_model=WriterConfigPage)
-def get_writer_config() -> WriterConfigPage:
+def get_writer_config(db: Annotated[Session, Depends(get_db)]) -> WriterConfigPage:
     settings = get_settings()
+    limits = RuntimeSettingsService(db).get_limits()
     temp_by_name = {
         "telegram_ai": 0.5,
         "telegram_academic": 0.5,
@@ -101,6 +127,34 @@ def get_writer_config() -> WriterConfigPage:
         model=settings.llm_model,
         shared_prompt_files=shared,
         writers=writers,
+        limits=limits,
+    )
+
+
+@router.get("/writer-config/limits", response_model=RuntimeLimitsRead)
+def get_runtime_limits(db: Annotated[Session, Depends(get_db)]) -> RuntimeLimitsRead:
+    return RuntimeLimitsRead(
+        values=RuntimeSettingsService(db).get_limits(),
+        bounds={key: [low, high] for key, (low, high) in LIMIT_BOUNDS.items()},
+    )
+
+
+@router.put("/writer-config/limits", response_model=RuntimeLimitsRead)
+def update_runtime_limits(
+    payload: RuntimeLimitsUpdate,
+    db: Annotated[Session, Depends(get_db)],
+) -> RuntimeLimitsRead:
+    from app.core.errors import BusinessRuleError
+
+    values = {key: value for key, value in payload.model_dump().items() if value is not None}
+    service = RuntimeSettingsService(db)
+    try:
+        service.update_limits(values)
+    except ValueError as exc:
+        raise BusinessRuleError(str(exc)) from exc
+    return RuntimeLimitsRead(
+        values=service.get_limits(),
+        bounds={key: [low, high] for key, (low, high) in LIMIT_BOUNDS.items()},
     )
 
 

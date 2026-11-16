@@ -32,6 +32,7 @@ from app.schemas.selections import (
     SelectionRead,
     SelectionValidationRead,
 )
+from app.services.runtime_settings import RuntimeSettingsService
 
 SELECTION_TARGETS: dict[str, dict[str, int]] = {
     SelectionType.REELS.value: {
@@ -57,6 +58,7 @@ _LOCKED_CHANNELS = {
 class SelectionValidation:
     selection_type: str
     selected: dict[str, int]
+    targets: dict[str, int] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -73,7 +75,7 @@ class SelectionValidation:
             selection_type=self.selection_type,
             valid=self.valid,
             submitted=submitted,
-            required=dict(SELECTION_TARGETS[self.selection_type]),
+            required=dict(self.targets or SELECTION_TARGETS[self.selection_type]),
             selected=dict(self.selected),
             total_selected=self.total_selected,
             errors=self.errors,
@@ -87,6 +89,13 @@ class SelectionService:
         self.cycles = DiscoveryCycleRepository(db)
         self.topics = TopicRepository(db)
         self.selections = ContentSelectionRepository(db)
+        self.runtime = RuntimeSettingsService(db)
+
+    def _targets(self, selection_type: str) -> dict[str, int]:
+        try:
+            return self.runtime.selection_targets(selection_type)
+        except Exception:
+            return dict(SELECTION_TARGETS[selection_type])
 
     def get(self, cycle_id: uuid.UUID, selection_type: str) -> SelectionRead:
         self._ensure_cycle(cycle_id)
@@ -105,12 +114,13 @@ class SelectionService:
             for row in rows
         ]
         by_category = Counter(topic.category_slug for topic in topics)
+        targets = self._targets(selection_type)
         return SelectionRead(
             cycle_id=cycle_id,
             selection_type=selection_type,
             submitted=bool(rows) and all(row.is_submitted for row in rows),
-            required=dict(SELECTION_TARGETS[selection_type]),
-            selected={slug: by_category.get(slug, 0) for slug in SELECTION_TARGETS[selection_type]},
+            required=dict(targets),
+            selected={slug: by_category.get(slug, 0) for slug in targets},
             total_selected=len(topics),
             topics=topics,
             selected_at=rows[0].selected_at if rows else None,
@@ -119,7 +129,7 @@ class SelectionService:
     def validate(self, cycle_id: uuid.UUID, selection_type: str, topic_ids: list[uuid.UUID]) -> SelectionValidation:
         cycle = self._ensure_cycle(cycle_id)
         self._validate_type(selection_type)
-        targets = SELECTION_TARGETS[selection_type]
+        targets = self._targets(selection_type)
         errors: list[str] = []
         warnings: list[str] = []
 
@@ -179,6 +189,7 @@ class SelectionService:
         return SelectionValidation(
             selection_type=selection_type,
             selected=selected,
+            targets=targets,
             errors=errors,
             warnings=warnings,
         )
@@ -189,7 +200,7 @@ class SelectionService:
         self._ensure_not_locked(cycle_id, selection_type)
 
         cycle_topics = {topic.id: topic for topic in self.topics.list_for_cycle(cycle_id)}
-        targets = SELECTION_TARGETS[selection_type]
+        targets = self._targets(selection_type)
         for topic_id in set(topic_ids):
             topic = cycle_topics.get(topic_id)
             if topic is None:
@@ -220,7 +231,7 @@ class SelectionService:
                 details={
                     "errors": validation.errors,
                     "selected": validation.selected,
-                    "required": SELECTION_TARGETS[selection_type],
+                    "required": self._targets(selection_type),
                 },
             )
         self._replace(cycle_id, selection_type, topic_ids, submitted=True)

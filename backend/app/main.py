@@ -17,8 +17,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.db.session import engine
+from app.mcp.server import mcp as mcp_server
 
 logger = logging.getLogger(__name__)
+
+# The MCP tools are served over Streamable HTTP at /mcp. Stateless mode keeps the
+# endpoint simple to scale and avoids per-client session bookkeeping.
+mcp_http_app = mcp_server.http_app(path="/", stateless_http=True)
 
 
 @asynccontextmanager
@@ -67,7 +72,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             scheduler = None
 
     try:
-        yield
+        async with mcp_http_app.lifespan(app):
+            yield
     finally:
         if scheduler is not None:
             scheduler.stop()
@@ -139,6 +145,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(api_router)
+
+    # Input tools for agents: YouTube, DuckDuckGo, RSS and manual sources.
+    app.mount("/mcp", mcp_http_app)
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:

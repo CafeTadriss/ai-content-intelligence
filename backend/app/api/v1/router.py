@@ -7,9 +7,11 @@ from app.api.v1 import (
     categories,
     content,
     courses,
+    cycle_sources,
     discovery,
     inputs,
     keywords,
+    monitoring,
     research,
     selections,
     source_discovery,
@@ -21,6 +23,8 @@ api_router.include_router(categories.router)
 api_router.include_router(keywords.router)
 api_router.include_router(courses.router)
 api_router.include_router(discovery.router)
+api_router.include_router(cycle_sources.router)
+api_router.include_router(monitoring.router)
 api_router.include_router(inputs.router)
 api_router.include_router(source_discovery.router)
 api_router.include_router(approvals.router)

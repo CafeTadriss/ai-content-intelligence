@@ -18,10 +18,13 @@ from app.models.catalog import Category, Course, Keyword
 from app.models.discovery import DiscoveryCycle, Topic, TopicSource
 from app.models.enums import (
     DiscoveryCycleStatus,
+    InputMethod,
+    SourceProcessingStatus,
     TopicStatus,
     WorkflowStatus,
     WorkflowType,
 )
+from app.models.sources import InputSource
 from app.models.workflow import WorkflowRun
 from app.providers.search.base import SearchProvider, SearchResult
 from app.repositories.catalog import CategoryRepository, CourseRepository, KeywordRepository
@@ -31,6 +34,8 @@ from app.repositories.discovery import (
     TopicSourceRepository,
     WorkflowRunRepository,
 )
+from app.repositories.sources import InputSourceRepository
+from app.services.runtime_settings import RuntimeSettingsService
 from app.services.topic_processing import (
     ScoringInput,
     ScoringWeights,
@@ -123,6 +128,8 @@ class DiscoveryService:
         self.categories = CategoryRepository(db)
         self.courses = CourseRepository(db)
         self.workflows = WorkflowRunRepository(db)
+        self.input_sources = InputSourceRepository(db)
+        self.runtime = RuntimeSettingsService(db)
 
     def _build_scoring_service(self) -> TopicScoringService:
         weights = ScoringWeights(**self.settings.scoring_weights)
@@ -244,8 +251,24 @@ class DiscoveryService:
         stats.discovered = len(existing_by_normalized)
         category_courses = [course for course in self.courses.list(category_id=category.id, is_active=True)[0]]
 
+        # Manual sources are priority 1 and are attached to the cycle before any
+        # automated search runs, so they always get the first available slots.
+        linked_sources = self._discover_input_sources(
+            cycle=cycle,
+            category=category,
+            existing_by_normalized=existing_by_normalized,
+            stats=stats,
+            target=target,
+        )
+        if linked_sources:
+            logger.info(
+                "discovery_manual_sources_linked",
+                extra={"cycle_id": str(cycle.id), "extra_fields": {"category": slug, "linked": linked_sources}},
+            )
+
         category_keywords = keywords.get(category.id, [])
-        category_keywords = category_keywords[: self.settings.discovery_max_queries_per_category]
+        limits = self.runtime.get_limits()
+        category_keywords = category_keywords[: limits["discovery_max_queries_per_category"]]
 
         for index, keyword in enumerate(category_keywords):
             if stats.discovered >= target:
@@ -254,7 +277,7 @@ class DiscoveryService:
             try:
                 search_results = self.search_provider.search(
                     keyword.keyword,
-                    max_results=self.settings.discovery_results_per_keyword,
+                    max_results=limits["discovery_results_per_keyword"],
                     language=keyword.language,
                 )
                 stats.queries += 1
@@ -319,6 +342,89 @@ class DiscoveryService:
         )
         return stats
 
+    def _discover_input_sources(
+        self,
+        *,
+        cycle: DiscoveryCycle,
+        category: Category,
+        existing_by_normalized: dict[str, Topic],
+        stats: CategoryDiscoveryStats,
+        target: int,
+    ) -> int:
+        """Promote pending manual/auto input sources into cycle topics.
+
+        Sources are ordered by ``priority`` (manual=1, automated=2) so manual
+        submissions occupy the cycle before any provider result is considered.
+        """
+        pending: list[InputSource] = self.input_sources.list_pending_for_category(category.id, limit=target)
+        linked = 0
+        for source in pending:
+            if stats.discovered >= target:
+                break
+            title = clean_title(
+                source.title
+                or next((line.strip() for line in (source.description or "").splitlines() if line.strip()), "")
+            )
+            if len(title) < 8:
+                continue
+            normalized = normalize_title(title)
+            if len(normalized) < 8:
+                continue
+
+            topic = existing_by_normalized.get(normalized)
+            if topic is None:
+                topic = self.topics.add(
+                    Topic(
+                        discovery_cycle_id=cycle.id,
+                        category_id=category.id,
+                        title=title[:500],
+                        normalized_title=normalized[:512],
+                        original_keyword_id=None,
+                        description=(source.description or "")[:4000] or None,
+                        source_metadata={
+                            "provider": source.source_type,
+                            "input_method": source.input_method,
+                            "input_priority": source.priority,
+                            "input_source_id": str(source.id),
+                        },
+                        scores={},
+                        overall_score=0.0,
+                        long_form_suitability="medium",
+                        status=TopicStatus.DISCOVERED.value,
+                    )
+                )
+                existing_by_normalized[normalized] = topic
+                stats.discovered += 1
+                linked += 1
+
+            url = source.canonical_url or source.original_url or f"manual://input/{source.id}"
+            if self.sources.get_by_url(topic.id, url) is None:
+                self.sources.add(
+                    TopicSource(
+                        topic_id=topic.id,
+                        url=url[:2048],
+                        title=(source.title or title)[:500],
+                        snippet=(source.description or "")[:4000] or None,
+                        provider=source.source_type,
+                        source_metadata={
+                            "input_source_id": str(source.id),
+                            "input_method": source.input_method,
+                            "input_priority": source.priority,
+                        },
+                    )
+                )
+
+            source.processing_status = SourceProcessingStatus.PROCESSING.value
+            source.discovery = {
+                **dict(source.discovery or {}),
+                "cycle_id": str(cycle.id),
+                "linked_at": datetime.now(UTC).isoformat(),
+            }
+            source.raw_metadata = {**dict(source.raw_metadata or {}), "cycle_id": str(cycle.id)}
+
+        self.db.commit()
+        return linked
+
     def _ingest_result(
         self,
         *,
@@ -350,6 +456,8 @@ class DiscoveryService:
                         "provider": search_result.provider,
                         "keyword": keyword.keyword,
                         "keyword_language": keyword.language,
+                        "input_method": InputMethod.AUTOMATED.value,
+                        "input_priority": 2,
                     },
                     scores={},
                     overall_score=0.0,

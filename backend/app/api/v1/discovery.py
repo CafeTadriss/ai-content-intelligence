@@ -60,9 +60,12 @@ DiscoveryServiceDep = Annotated[DiscoveryService, Depends(_discovery_service)]
 
 @router.post("/cycles", response_model=DiscoveryCycleRead, status_code=201)
 def create_cycle(payload: DiscoveryCycleCreate, repo: CycleRepoDep) -> DiscoveryCycle:
+    from app.services.runtime_settings import RuntimeSettingsService
+
+    limits = RuntimeSettingsService(repo.db).get_limits()
     cycle = DiscoveryCycle(
-        target_ai_count=payload.target_ai_count,
-        target_academic_count=payload.target_academic_count,
+        target_ai_count=payload.target_ai_count or limits["discovery_target_ai"],
+        target_academic_count=payload.target_academic_count or limits["discovery_target_academic"],
     )
     repo.add(cycle)
     repo.db.commit()

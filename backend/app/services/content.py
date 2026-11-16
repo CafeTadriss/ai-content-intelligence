@@ -20,19 +20,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import BusinessRuleError, NotFoundError
-from app.domain.rules import (
-    APPROVAL_TARGET_ACADEMIC,
-    APPROVAL_TARGET_AI,
-    EXPECTED_BLOG_ITEMS,
-    EXPECTED_REELS_ITEMS,
-    EXPECTED_TELEGRAM_ITEMS,
-    EXPECTED_TOTAL_CONTENT_ITEMS,
-    EXPECTED_YOUTUBE_ITEMS,
-    LONG_FORM_TARGET_ACADEMIC,
-    LONG_FORM_TARGET_AI,
-    REELS_TARGET_ACADEMIC,
-    REELS_TARGET_AI,
-)
 from app.models.content import ContentItem, ContentPackage
 from app.models.discovery import Topic
 from app.models.enums import (
@@ -49,6 +36,7 @@ from app.repositories.content import ContentRepository
 from app.repositories.discovery import TopicRepository, WorkflowRunRepository
 from app.repositories.editorial import ContentSelectionRepository
 from app.repositories.research import ResearchRepository
+from app.services.runtime_settings import RuntimeSettingsService
 from app.writers import build_writer
 from app.writers.base.context import BriefContext, WriterContext, WriterResult
 
@@ -162,24 +150,29 @@ class ContentGenerationService:
             raise BusinessRuleError("No approved topics are available for content generation.")
 
         approved_counts = Counter(topic.category.slug if topic.category else "unknown" for topic in approved)
+        runtime = RuntimeSettingsService(self.db)
+        approval = runtime.approval_targets()
+        reels_targets = runtime.selection_targets(SelectionType.REELS.value)
+        long_form_targets = runtime.selection_targets(SelectionType.LONG_FORM.value)
         if (
-            approved_counts.get("ai", 0) != APPROVAL_TARGET_AI
-            or approved_counts.get("academic", 0) != APPROVAL_TARGET_ACADEMIC
+            approved_counts.get("ai", 0) != approval["ai"]
+            or approved_counts.get("academic", 0) != approval["academic"]
         ):
             raise BusinessRuleError(
-                "Content generation requires exactly 15 approved AI and 15 approved Academic topics",
-                details={"approved": dict(approved_counts)},
+                f"Content generation requires exactly {approval['ai']} approved AI and "
+                f"{approval['academic']} approved Academic topics",
+                details={"approved": dict(approved_counts), "required": approval},
             )
 
         reels_topics = self._submitted_selection_topics(
             cycle_id,
             SelectionType.REELS.value,
-            targets={"ai": REELS_TARGET_AI, "academic": REELS_TARGET_ACADEMIC},
+            targets=reels_targets,
         )
         long_form_topics = self._submitted_selection_topics(
             cycle_id,
             SelectionType.LONG_FORM.value,
-            targets={"ai": LONG_FORM_TARGET_AI, "academic": LONG_FORM_TARGET_ACADEMIC},
+            targets=long_form_targets,
         )
 
         approved_by_id = {topic.id: topic for topic in approved}
@@ -249,18 +242,25 @@ class ContentGenerationService:
             )
         return [row.topic for row in rows]
 
-    @staticmethod
-    def _validate_plan_counts(tasks: list[ContentTask]) -> None:
-        counts = Counter(task.channel.value for task in tasks)
-        expected = {
-            ContentChannel.TELEGRAM.value: EXPECTED_TELEGRAM_ITEMS,
-            ContentChannel.INSTAGRAM_REELS.value: EXPECTED_REELS_ITEMS,
-            ContentChannel.BLOG.value: EXPECTED_BLOG_ITEMS,
-            ContentChannel.YOUTUBE.value: EXPECTED_YOUTUBE_ITEMS,
+    def _expected_counts(self) -> dict[str, int]:
+        """Expected items per channel, derived from the adjustable targets."""
+        runtime = RuntimeSettingsService(self.db)
+        approval = runtime.approval_targets()
+        reels = runtime.selection_targets(SelectionType.REELS.value)
+        long_form = runtime.selection_targets(SelectionType.LONG_FORM.value)
+        return {
+            ContentChannel.TELEGRAM.value: approval["ai"] + approval["academic"],
+            ContentChannel.INSTAGRAM_REELS.value: reels["ai"] + reels["academic"],
+            ContentChannel.BLOG.value: long_form["ai"] + long_form["academic"],
+            ContentChannel.YOUTUBE.value: long_form["ai"] + long_form["academic"],
         }
-        if dict(counts) != expected or len(tasks) != EXPECTED_TOTAL_CONTENT_ITEMS:
+
+    def _validate_plan_counts(self, tasks: list[ContentTask]) -> None:
+        counts = Counter(task.channel.value for task in tasks)
+        expected = self._expected_counts()
+        if dict(counts) != expected or len(tasks) != sum(expected.values()):
             raise BusinessRuleError(
-                "Derived generation plan does not match the weekly output targets.",
+                "Derived generation plan does not match the configured weekly output targets.",
                 details={"derived": dict(counts), "expected": expected, "total": len(tasks)},
             )
 
@@ -496,26 +496,22 @@ class ContentGenerationService:
                 bucket["ready"] += 1
             bucket["by_status"][item.status] = bucket["by_status"].get(item.status, 0) + 1
 
-        expected = {
-            ContentChannel.TELEGRAM.value: EXPECTED_TELEGRAM_ITEMS,
-            ContentChannel.INSTAGRAM_REELS.value: EXPECTED_REELS_ITEMS,
-            ContentChannel.BLOG.value: EXPECTED_BLOG_ITEMS,
-            ContentChannel.YOUTUBE.value: EXPECTED_YOUTUBE_ITEMS,
-        }
+        expected = self._expected_counts()
         workflow = self.workflows.latest_for(workflow_type="content_generation", cycle_id=cycle_id)
         totals = {channel: bucket["total"] for channel, bucket in by_channel.items()}
         ready_total = sum(bucket["ready"] for bucket in by_channel.values())
         failed_total = sum(bucket["by_status"].get(ContentItemStatus.FAILED.value, 0) for bucket in by_channel.values())
+        expected_total = sum(expected.values())
         return {
             "cycle_id": cycle_id,
-            "expected_total": EXPECTED_TOTAL_CONTENT_ITEMS,
+            "expected_total": expected_total,
             "generated_total": len(items),
             "ready_total": ready_total,
             "failed_total": failed_total,
             "expected_by_channel": expected,
             "by_channel": by_channel,
             "totals": totals,
-            "is_complete": totals == expected and ready_total == EXPECTED_TOTAL_CONTENT_ITEMS,
+            "is_complete": totals == expected and ready_total == expected_total,
             "workflow": workflow,
         }
 
