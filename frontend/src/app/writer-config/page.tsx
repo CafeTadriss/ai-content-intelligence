@@ -1,10 +1,13 @@
 "use client";
 
-import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, SectionCard, StatCard } from "@/components/ui";
-import { apiGet } from "@/lib/api";
+import { useEffect, useState } from "react";
+
+import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, SectionCard, StatCard } from "@/components/ui";
+import { apiGet, apiPut, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CATEGORY_LABELS, faNumber, labelOf } from "@/lib/format";
-import type { PromptFile, WriterConfig, WriterConfigPage } from "@/lib/types";
+import type { PromptFile, RuntimeLimits, WriterConfig, WriterConfigPage } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
+import type { ResourceState } from "@/lib/use-api";
 
 const PROMPT_LABELS: Record<string, string> = {
   telegram_ai: "تلگرام هوش مصنوعی",
@@ -16,6 +19,9 @@ const PROMPT_LABELS: Record<string, string> = {
 
 export default function WriterConfigPage() {
   const config = useResource<WriterConfigPage>("writer-config", () => apiGet<WriterConfigPage>("/writer-config"));
+  const limits = useResource<RuntimeLimits>("writer-config:limits", () =>
+    apiGet<RuntimeLimits>("/writer-config/limits"),
+  );
 
   if (config.loading) return <LoadingBlock label="در حال خواندن پیکربندی نویسنده‌ها…" />;
   if (config.error) return <ErrorState message={config.error} retry={config.reload} />;
@@ -44,6 +50,8 @@ export default function WriterConfigPage() {
         <StatCard label="نویسنده‌ها" value={data.writers.length} tone="green" hint="۴ کانال، ۵ نویسنده" />
         <StatCard label="فایل‌های پرامپت" value={promptFileCount} tone="amber" hint="شامل پرامپت‌های مشترک" />
       </div>
+
+      <LimitsEditor limits={limits} />
 
       <SectionCard title="پرامپت‌های مشترک" description="قواعد پایه فارسی، لحن، ساختار و ایمنی که همه نویسنده‌ها استفاده می‌کنند.">
         {data.shared_prompt_files.length === 0 ? (
@@ -129,4 +137,82 @@ function channelToneName(channel: string): "sky" | "rose" | "amber" | "violet" |
   if (channel === "blog") return "amber";
   if (channel === "youtube") return "violet";
   return "neutral";
+}
+
+const LIMIT_LABELS: Array<{ key: string; label: string; hint: string }> = [
+  { key: "discovery_target_ai", label: "هدف کشف هوش مصنوعی", hint: "تعداد کاندید موردنیاز در هر چرخه" },
+  { key: "discovery_target_academic", label: "هدف کشف آکادمیک", hint: "تعداد کاندید موردنیاز در هر چرخه" },
+  { key: "discovery_results_per_keyword", label: "نتیجه به‌ازای هر کلیدواژه", hint: "برای آزمون سریع‌تر کوچک کنید" },
+  { key: "discovery_max_queries_per_category", label: "حداکثر جست‌وجو در هر دسته", hint: "سقف کوئری‌های هر دسته" },
+  { key: "approval_target_ai", label: "تأیید موردنیاز هوش مصنوعی", hint: "پیش‌فرض ۱۵" },
+  { key: "approval_target_academic", label: "تأیید موردنیاز آکادمیک", hint: "پیش‌فرض ۱۵" },
+  { key: "reels_target_ai", label: "انتخاب ریلز هوش مصنوعی", hint: "پیش‌فرض ۷" },
+  { key: "reels_target_academic", label: "انتخاب ریلز آکادمیک", hint: "پیش‌فرض ۷" },
+  { key: "long_form_target_ai", label: "انتخاب بلندمدت هوش مصنوعی", hint: "پیش‌فرض ۷" },
+  { key: "long_form_target_academic", label: "انتخاب بلندمدت آکادمیک", hint: "پیش‌فرض ۷" },
+  { key: "discovery_processes", label: "فرایندهای کشف", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
+  { key: "content_processes", label: "فرایندهای تولید محتوا", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
+];
+
+function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
+  const [values, setValues] = useState<Record<string, number>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (limits.data) setValues(limits.data.values);
+  }, [limits.data]);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await apiPut<RuntimeLimits>("/writer-config/limits", values);
+      setValues(updated.values);
+      setNotice("محدودیت‌ها ذخیره شد؛ از چرخه بعدی اعمال می‌شوند.");
+      limits.reload();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (limits.loading) return <LoadingBlock label="در حال خواندن محدودیت‌های اجرا…" />;
+  if (limits.error) return <ErrorState message={limits.error} retry={limits.reload} />;
+
+  return (
+    <SectionCard
+      title="محدودیت‌های اجرا (برای آزمون)"
+      description="تعداد کشف، تأیید، انتخاب و پردازش‌های هم‌زمان را بدون تغییر کد تنظیم کنید."
+      action={
+        <button type="button" className="button" onClick={save} disabled={busy}>
+          ذخیره محدودیت‌ها
+        </button>
+      }
+    >
+      {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
+      {notice ? <InlineAlert tone="success" title="ذخیره شد">{notice}</InlineAlert> : null}
+      <div className="form-grid">
+        {LIMIT_LABELS.map((item) => {
+          const bounds = limits.data?.bounds[item.key];
+          return (
+            <Field key={item.key} label={item.label} hint={item.hint}>
+              <input
+                type="number"
+                min={bounds?.[0] ?? 1}
+                max={bounds?.[1] ?? 500}
+                value={values[item.key] ?? 0}
+                onChange={(event) =>
+                  setValues((current) => ({ ...current, [item.key]: Number(event.target.value) || 0 }))
+                }
+              />
+            </Field>
+          );
+        })}
+      </div>
+    </SectionCard>
+  );
 }

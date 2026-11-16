@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
+import { CycleInputTools } from "@/components/cycle-input-tools";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { faDate, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { DiscoveryProgress, WorkflowStartResponse } from "@/lib/types";
@@ -50,6 +51,8 @@ export default function DiscoveryPage() {
 
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success" title="شروع شد">{notice}</InlineAlert> : null}
+
+      <CycleInputTools cycleId={cycleId} />
 
       {progress.loading ? <LoadingBlock label="در حال خواندن پیشرفت کشف…" /> : null}
       {progress.error ? <ErrorState message={progress.error} retry={progress.reload} /> : null}

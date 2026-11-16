@@ -96,7 +96,7 @@ export function ProgressBar({
   current: number;
   total: number;
   compact?: boolean;
-  tone?: "accent" | "green" | "amber" | "red";
+  tone?: "accent" | "green" | "amber" | "red" | "sky";
 }) {
   const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
   return (

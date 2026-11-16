@@ -495,6 +495,7 @@ pre,
 .progress-fill.tone-amber { background: var(--amber); }
 .progress-fill.tone-red { background: var(--red); }
 .progress-fill.tone-accent { background: var(--accent); }
+.progress-fill.tone-sky { background: var(--sky); }
 
 /* ---------- Badges ---------- */
 
@@ -2013,5 +2014,56 @@ fieldset.source-set > legend {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------- Cycle input tools & monitoring ---------- */
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.mini-table {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.5rem;
+}
+
+.mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.mini-row:last-child {
+  border-bottom: none;
+}
+
+.stage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.stage-row:last-child {
+  border-bottom: none;
+}
+
+.small-value {
+  font-size: 1rem;
+}
+
+@media (max-width: 760px) {
+  .form-grid {
+    grid-template-columns: 1fr;
   }
 }

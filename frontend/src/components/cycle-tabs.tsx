@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   { suffix: "discovery", label: "کشف موضوع" },
+  { suffix: "monitoring", label: "پایش" },
   { suffix: "topics", label: "موضوعات" },
   { suffix: "approvals", label: "تأیید موضوعات" },
   { suffix: "selections/reels", label: "انتخاب ریلز" },

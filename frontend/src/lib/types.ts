@@ -365,6 +365,75 @@ export interface WriterConfigPage {
   model: string;
   shared_prompt_files: PromptFile[];
   writers: WriterConfig[];
+  limits: Record<string, number>;
+}
+
+export interface RuntimeLimits {
+  values: Record<string, number>;
+  bounds: Record<string, number[]>;
+}
+
+export interface CycleSourceList {
+  items: InputContract[];
+  total: number;
+}
+
+export interface CycleToolResultItem {
+  title?: string | null;
+  url?: string | null;
+  snippet?: string | null;
+  summary?: string | null;
+  video_id?: string | null;
+  channel?: string | null;
+  published_at?: string | null;
+}
+
+export interface CycleToolResult {
+  tool: "web" | "youtube" | "rss";
+  results: CycleToolResultItem[];
+  created: number;
+  error: string | null;
+}
+
+export interface MonitoringStage {
+  key: string;
+  label: string;
+  status: string;
+  progress: number;
+  detail: Record<string, unknown>;
+  error: string | null;
+}
+
+export interface MonitoringError {
+  stage: string;
+  message: string;
+  created_at: string | null;
+  content_item_id?: string;
+  channel?: string;
+}
+
+export interface MonitoringWorkflow {
+  id: string;
+  type: string;
+  status: string;
+  progress: number;
+  started_at: string | null;
+  completed_at: string | null;
+  error_message: string | null;
+}
+
+export interface CycleMonitoring {
+  cycle_id: string;
+  cycle_status: string;
+  overall_status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  stages: MonitoringStage[];
+  workflow_counts: Record<string, number>;
+  errors: MonitoringError[];
+  sources: { total: number; failed: number; attached: number };
+  workflows: MonitoringWorkflow[];
+  generated_at: string;
 }
 
 export interface WorkflowStartResponse {

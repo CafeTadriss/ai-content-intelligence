@@ -19,6 +19,7 @@ export default function ContentEditorPage() {
   const [body, setBody] = useState("");
   const [reviewer, setReviewer] = useState("editor");
   const [note, setNote] = useState("");
+  const [distinctness, setDistinctness] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,6 +62,7 @@ export default function ContentEditorPage() {
         reviewer_id: reviewer.trim() || "editor",
         decision,
         review_note: note.trim() || null,
+        distinctness_note: distinctness.trim() || null,
       });
       setNotice(`تصمیم «${DECISION_LABELS[decision] ?? decision}» ثبت شد.`);
       item.reload();
@@ -133,6 +135,17 @@ export default function ContentEditorPage() {
               </Field>
               <Field label="یادداشت بازبینی">
                 <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختیاری" disabled={final} />
+              </Field>
+              <Field
+                label="یادداشت تمایز"
+                hint="اگر موضوع مشابه قبلاً منتشر شده، تفاوت زاویه/عمق/کاربرد را صریحاً بنویسید (حداقل ۲۰ نویسه)."
+              >
+                <input
+                  value={distinctness}
+                  onChange={(event) => setDistinctness(event.target.value)}
+                  placeholder="مثلاً: این نسخه بر هزینه اجرا تمرکز دارد، نه معماری مدل"
+                  disabled={final}
+                />
               </Field>
             </div>
             <div className="button-row">
