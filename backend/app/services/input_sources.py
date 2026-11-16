@@ -50,11 +50,40 @@ class InputSourceService:
     provider metadata; the manual submission contributes identity, user metadata
     and priority. A promoted row returns to ``pending`` with its stale error
     cleared, so the downstream processor re-runs on the manual input.
+
+    Every persisted source is also compared against the vector store. The
+    verdict is attached to ``raw_metadata["duplicate_check"]`` so reviewers and
+    downstream stages see it without another query. A missing vector table (for
+    example during migrations) never blocks ingestion.
     """
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, duplicate_checker: Any = None) -> None:
         self.db = db
         self.sources = InputSourceRepository(db)
+        self._duplicate_checker = duplicate_checker
+
+    def _check_duplicates(self, source: InputSource, category: Category) -> None:
+        try:
+            from app.services.duplicate_checker import DuplicateChecker
+
+            checker = self._duplicate_checker or DuplicateChecker(self.db)
+            result = checker.check(
+                title=source.title or "",
+                text=source.description or "",
+                angle=source.raw_metadata.get("content_angle", "") if source.raw_metadata else "",
+                category_slug=category.slug,
+                channel=None,
+            )
+            raw_metadata = dict(source.raw_metadata or {})
+            raw_metadata["duplicate_check"] = result.as_metadata()
+            source.raw_metadata = raw_metadata
+            self.db.commit()
+        except Exception as exc:
+            logger.warning(
+                "duplicate_check_skipped",
+                extra={"extra_fields": {"source_id": str(source.id), "error": type(exc).__name__}},
+            )
+            self.db.rollback()
 
     def ingest(
         self,
@@ -91,6 +120,7 @@ class InputSourceService:
             if existing is not None:
                 return self._resolve_existing(
                     existing,
+                    category=category,
                     input_method=method,
                     discovery=discovery,
                     user_metadata=user_metadata,
@@ -144,6 +174,7 @@ class InputSourceService:
             )
             return self._resolve_existing(
                 existing,
+                category=category,
                 input_method=method,
                 discovery=discovery,
                 user_metadata=user_metadata,
@@ -151,6 +182,7 @@ class InputSourceService:
             )
 
         self.db.commit()
+        self._check_duplicates(source, category)
         return IngestOutcome(source=source, deduplicated=False, upgraded=False)
 
     def build_contract(self, source: InputSource) -> InputContract:
@@ -160,6 +192,7 @@ class InputSourceService:
         self,
         source: InputSource,
         *,
+        category: Category | None,
         input_method: str,
         discovery: dict[str, Any] | None,
         user_metadata: dict[str, Any] | None,
@@ -177,6 +210,8 @@ class InputSourceService:
                 "input_source_promoted_to_manual",
                 extra={"extra_fields": {"source_id": str(source.id), "dedupe_key": source.dedupe_key}},
             )
+            if category is not None:
+                self._check_duplicates(source, category)
             return IngestOutcome(source=source, deduplicated=True, upgraded=True)
 
         return IngestOutcome(source=source, deduplicated=True, upgraded=False)

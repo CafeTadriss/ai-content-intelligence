@@ -57,7 +57,11 @@ def test_text_normalization_preserves_paragraphs(db: Session, seeded, tmp_path: 
     assert source.language == "en"
     assert source.title == "Notes"
     assert source.processing_status == "success"
-    assert source.raw_metadata == {"provider": "manual_text", "submitted_language": "en"}
+    # Ingestion annotates every source with the vector duplicate verdict; the
+    # provider fields stay unchanged.
+    assert source.raw_metadata["provider"] == "manual_text"
+    assert source.raw_metadata["submitted_language"] == "en"
+    assert source.raw_metadata["duplicate_check"]["status"] in {"unique", "allowed_with_note", "forbidden"}
     assert source.dedupe_key == f"text:ai:{sha256_hex(expected_normalized)}"
     assert source.submitted_at is not None
 

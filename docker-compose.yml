@@ -2,7 +2,12 @@ name: cafetadris
 
 services:
   db:
-    image: postgres:16-alpine
+    # PostgreSQL 16 + pgvector (extension `vector` is required for duplicate
+    # detection). Built locally from the Alpine package so the stack does not
+    # depend on the official pgvector image being reachable.
+    build:
+      context: ./docker/db
+    image: cafetadris-db:16-pgvector
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-cafetadris}
@@ -35,6 +40,8 @@ services:
       RUN_SEED: "true"
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data:ro
     depends_on:
       db:
         condition: service_healthy

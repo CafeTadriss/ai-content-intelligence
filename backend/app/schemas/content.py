@@ -100,6 +100,9 @@ class ContentReviewRequest(BaseModel):
     reviewer_id: str = Field(min_length=1, max_length=120)
     decision: ContentReviewDecision
     review_note: str | None = Field(default=None, max_length=4000)
+    # Required when the duplicate checker finds the same topic with a different
+    # angle: the author must state how this piece differs from the old one.
+    distinctness_note: str | None = Field(default=None, max_length=2000)
 
 
 class QualitySummaryRead(BaseModel):

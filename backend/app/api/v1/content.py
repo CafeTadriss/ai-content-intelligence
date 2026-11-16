@@ -285,6 +285,11 @@ def review_content_item(
         )
 
     if payload.decision == ContentReviewDecision.APPROVED:
+        # Duplicate rules are enforced at the publishing boundary; the approved
+        # content is then stored in the vector archive for future checks.
+        from app.services.publishing import PublishingService
+
+        PublishingService(repo.db).publish(item, distinctness_note=payload.distinctness_note)
         item.status = ContentItemStatus.APPROVED.value
     elif payload.decision == ContentReviewDecision.REJECTED:
         item.status = ContentItemStatus.REJECTED.value

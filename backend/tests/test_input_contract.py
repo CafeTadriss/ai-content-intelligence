@@ -226,7 +226,14 @@ def test_create_web_source_persists_pending_manual_contract(db: Session, seeded)
         "matched_keywords": [],
     }
     assert payload["user_metadata"] == {"note": "first", "tags": ["alpha"]}
-    assert payload["raw_metadata"] == {"provider": "test"}
+    # Every ingested source carries the duplicate verdict alongside the provider
+    # metadata supplied by the caller.
+    assert payload["raw_metadata"]["provider"] == "test"
+    assert payload["raw_metadata"]["duplicate_check"]["status"] in {
+        "unique",
+        "allowed_with_note",
+        "forbidden",
+    }
     assert payload["raw_content"] == {"text": "Body", "content_available": True}
     assert payload["processing_status"] == "pending"
     assert payload["error"] is None
