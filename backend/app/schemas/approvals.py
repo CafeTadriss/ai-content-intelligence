@@ -50,3 +50,10 @@ class ApprovalStatusRead(BaseModel):
     total_approved: int
     is_complete: bool
     approvals: list[ApprovalRead]
+
+
+class ApprovalSubmitRead(ApprovalStatusRead):
+    """Approval status plus the research run started by auto-advance."""
+
+    research_workflow_id: uuid.UUID | None = None
+    advanced: bool = False

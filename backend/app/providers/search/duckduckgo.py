@@ -21,6 +21,13 @@ logger = logging.getLogger(__name__)
 
 _HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 
+# DuckDuckGo uses ``ir-fa`` for Persian results in Iran. Persian queries must
+# also advertise a Persian ``Accept-Language`` header, otherwise the HTML
+# fallback tends to return English pages for the same query.
+_PERSIAN_REGION = "ir-fa"
+_PERSIAN_ACCEPT_LANGUAGE = "fa-IR,fa;q=0.9,en;q=0.6"
+_DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.8"
+
 
 class DuckDuckGoSearchProvider:
     name = "duckduckgo"
@@ -47,8 +54,13 @@ class DuckDuckGoSearchProvider:
         max_results: int = 5,
         language: str | None = None,
     ) -> list[SearchResult]:
+        region, accept_language = self._language_options(language)
         try:
-            return self._search_with_ddgs(query, max_results=max_results)
+            return self._search_with_ddgs(
+                query,
+                max_results=max_results,
+                region=region,
+            )
         except Exception as exc:
             logger.warning(
                 "duckduckgo_library_failed",
@@ -56,14 +68,26 @@ class DuckDuckGoSearchProvider:
             )
 
         try:
-            return self._search_html(query, max_results=max_results)
+            return self._search_html(
+                query,
+                max_results=max_results,
+                region=region,
+                accept_language=accept_language,
+            )
         except Exception as exc:
             raise ProviderError(
                 "DuckDuckGo search failed",
                 details={"query": query, "reason": str(exc)},
             ) from exc
 
-    def _search_with_ddgs(self, query: str, *, max_results: int) -> list[SearchResult]:
+    def _language_options(self, language: str | None) -> tuple[str, str]:
+        if language == "fa":
+            return _PERSIAN_REGION, _PERSIAN_ACCEPT_LANGUAGE
+        return self.region, _DEFAULT_ACCEPT_LANGUAGE
+
+    def _search_with_ddgs(
+        self, query: str, *, max_results: int, region: str
+    ) -> list[SearchResult]:
         from ddgs import DDGS
 
         kwargs: dict[str, Any] = {"timeout": int(self.timeout_seconds)}
@@ -73,7 +97,7 @@ class DuckDuckGoSearchProvider:
             raw_results: list[dict[str, Any]] = list(
                 ddgs.text(
                     query,
-                    region=self.region,
+                    region=region,
                     safesearch=self.safesearch,
                     max_results=max_results,
                 )
@@ -98,14 +122,21 @@ class DuckDuckGoSearchProvider:
             )
         return results
 
-    def _search_html(self, query: str, *, max_results: int) -> list[SearchResult]:
-        headers = {"User-Agent": self.user_agent, "Accept-Language": "en-US,en;q=0.8"}
+    def _search_html(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        region: str,
+        accept_language: str,
+    ) -> list[SearchResult]:
+        headers = {"User-Agent": self.user_agent, "Accept-Language": accept_language}
         client_kwargs: dict[str, Any] = {"timeout": self.timeout_seconds, "headers": headers}
         if self.proxy_url:
             # A local MITM proxy typically uses a self-signed certificate.
             client_kwargs.update({"proxy": self.proxy_url, "verify": False})
         with httpx.Client(**client_kwargs) as client:
-            response = client.get(_HTML_ENDPOINT, params={"q": query, "kl": self.region})
+            response = client.get(_HTML_ENDPOINT, params={"q": query, "kl": region})
             response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")

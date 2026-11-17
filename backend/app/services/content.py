@@ -36,6 +36,7 @@ from app.repositories.content import ContentRepository
 from app.repositories.discovery import TopicRepository, WorkflowRunRepository
 from app.repositories.editorial import ContentSelectionRepository
 from app.repositories.research import ResearchRepository
+from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
 from app.services.runtime_settings import RuntimeSettingsService
 from app.writers import build_writer
 from app.writers.base.context import BriefContext, WriterContext, WriterResult
@@ -278,8 +279,11 @@ class ContentGenerationService:
         total = len(tasks)
 
         for index, task in enumerate(tasks):
+            ensure_not_cancelled(self.db, workflow.id)
             try:
                 item_result = self.generate_task(cycle_id, task, workflow=workflow, force=force)
+            except WorkflowCancelled:
+                raise
             except Exception as exc:
                 logger.exception(
                     "content_generation_task_failed",

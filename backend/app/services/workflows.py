@@ -23,6 +23,7 @@ from app.repositories.discovery import (
     TopicRepository,
     WorkflowRunRepository,
 )
+from app.services.cancellation import CANCEL_MESSAGE, WorkflowCancelled
 from app.services.discovery import DiscoveryService
 from app.services.runtime_settings import RuntimeSettingsService
 
@@ -50,6 +51,14 @@ class WorkflowService:
         active = self.workflows.active_for(workflow_type=WorkflowType.DISCOVERY.value, cycle_id=cycle_id)
         if active is not None:
             raise ConflictError("A discovery workflow is already running for this cycle")
+
+        # A pending cycle follows the current writer-config targets. This makes
+        # the limits apply to cycles that were created before they were edited,
+        # without overwriting a cycle that has already produced topics.
+        if cycle.status == DiscoveryCycleStatus.PENDING.value and not self.topics.list_for_cycle(cycle_id):
+            limits = RuntimeSettingsService(self.db).get_limits()
+            cycle.target_ai_count = limits["discovery_target_ai"]
+            cycle.target_academic_count = limits["discovery_target_academic"]
 
         workflow = WorkflowRun(
             workflow_type=WorkflowType.DISCOVERY.value,
@@ -98,6 +107,25 @@ class WorkflowService:
         self.workflows.add(workflow)
         self.db.commit()
         return workflow
+
+    def auto_advance_after_approval(self, cycle_id: uuid.UUID) -> WorkflowRun | None:
+        """Start research once approvals are complete.
+
+        Existing or finished research is never restarted automatically, so a
+        reviewer editing approvals later does not create duplicate briefs.
+        """
+        latest = self.workflows.latest_for(
+            workflow_type=WorkflowType.RESEARCH.value,
+            cycle_id=cycle_id,
+        )
+        if latest is not None and latest.status in (
+            WorkflowStatus.PENDING.value,
+            WorkflowStatus.RUNNING.value,
+            WorkflowStatus.COMPLETED.value,
+            WorkflowStatus.PARTIAL.value,
+        ):
+            return None
+        return self.enqueue_research(cycle_id)
 
     def enqueue_content_generation(self, cycle_id: uuid.UUID, *, force: bool = False) -> WorkflowRun:
         cycle = self.cycles.get(cycle_id)
@@ -181,6 +209,29 @@ class WorkflowService:
         )
 
 
+def _finalize_cancelled(
+    db: Session,
+    workflows: WorkflowRunRepository,
+    workflow_id: uuid.UUID,
+) -> None:
+    """Keep the user's cancellation from being overwritten by the worker."""
+
+    workflow = workflows.get(workflow_id)
+    if workflow is None:
+        return
+    if workflow.status != WorkflowStatus.CANCELLED.value:
+        workflow.status = WorkflowStatus.CANCELLED.value
+        workflow.completed_at = datetime.now(UTC)
+        workflow.error_message = None
+    workflow.extra_metadata = {
+        **(workflow.extra_metadata or {}),
+        "cancelled": True,
+        "cancel_message": CANCEL_MESSAGE,
+    }
+    db.commit()
+    logger.info("workflow_cancelled_worker_stopped", extra={"workflow_id": str(workflow_id)})
+
+
 def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point. Safe to call twice: finished runs are skipped."""
 
@@ -216,16 +267,21 @@ def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
         provider = build_search_provider(settings)
         try:
             DiscoveryService(db, provider, settings=settings).execute(workflow)
+        except WorkflowCancelled:
+            db.rollback()
+            _finalize_cancelled(db, workflows, workflow_id)
         except Exception as exc:
             db.rollback()
             workflow = workflows.get(workflow_id)
-            if workflow is not None:
-                workflow.status = WorkflowStatus.FAILED.value
-                workflow.completed_at = datetime.now(UTC)
-                workflow.error_message = str(exc)[:2000]
+            if workflow is None or workflow.status == WorkflowStatus.CANCELLED.value:
+                db.commit()
+                return
+            workflow.status = WorkflowStatus.FAILED.value
+            workflow.completed_at = datetime.now(UTC)
+            workflow.error_message = str(exc)[:2000]
             cycle = (
                 DiscoveryCycleRepository(db).get(workflow.discovery_cycle_id)
-                if workflow is not None and workflow.discovery_cycle_id
+                if workflow.discovery_cycle_id
                 else None
             )
             if cycle is not None:
@@ -283,12 +339,16 @@ def execute_research_workflow(workflow_id: uuid.UUID) -> None:
                 workflow,
                 force=force,
             )
+        except WorkflowCancelled:
+            db.rollback()
+            _finalize_cancelled(db, workflows, workflow_id)
         except Exception as exc:
             db.rollback()
             workflow = workflows.get(workflow_id)
             if workflow is not None and workflow.status not in (
                 WorkflowStatus.COMPLETED.value,
                 WorkflowStatus.PARTIAL.value,
+                WorkflowStatus.CANCELLED.value,
             ):
                 workflow.status = WorkflowStatus.FAILED.value
                 workflow.completed_at = datetime.now(UTC)
@@ -337,12 +397,16 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
                 workflow,
                 force=force,
             )
+        except WorkflowCancelled:
+            db.rollback()
+            _finalize_cancelled(db, workflows, workflow_id)
         except Exception as exc:
             db.rollback()
             workflow = workflows.get(workflow_id)
             if workflow is not None and workflow.status not in (
                 WorkflowStatus.COMPLETED.value,
                 WorkflowStatus.PARTIAL.value,
+                WorkflowStatus.CANCELLED.value,
             ):
                 workflow.status = WorkflowStatus.FAILED.value
                 workflow.completed_at = datetime.now(UTC)
@@ -385,12 +449,16 @@ def execute_quality_check_workflow(workflow_id: uuid.UUID) -> None:
                 workflow,
                 force=force,
             )
+        except WorkflowCancelled:
+            db.rollback()
+            _finalize_cancelled(db, workflows, workflow_id)
         except Exception as exc:
             db.rollback()
             workflow = workflows.get(workflow_id)
             if workflow is not None and workflow.status not in (
                 WorkflowStatus.COMPLETED.value,
                 WorkflowStatus.PARTIAL.value,
+                WorkflowStatus.CANCELLED.value,
             ):
                 workflow.status = WorkflowStatus.FAILED.value
                 workflow.completed_at = datetime.now(UTC)

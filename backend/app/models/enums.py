@@ -15,6 +15,7 @@ class DiscoveryCycleStatus(str, Enum):
     COMPLETED = "completed"
     PARTIAL = "partial"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class TopicStatus(str, Enum):

@@ -21,6 +21,7 @@ from app.models.enums import (
 )
 from app.models.sources import InputSource
 from app.models.workflow import WorkflowRun
+from app.services.pipeline_trace import PipelineTraceService
 
 STAGE_ORDER = (
     WorkflowType.DISCOVERY.value,
@@ -284,6 +285,8 @@ class CycleMonitoringService:
         elif any(stage["status"] in {"pending", "partial"} for stage in stages):
             overall = "in_progress"
 
+        trace = PipelineTraceService(self.db).build(cycle_id)
+
         return {
             "cycle_id": cycle.id,
             "cycle_status": cycle.status,
@@ -291,6 +294,8 @@ class CycleMonitoringService:
             "started_at": cycle.started_at,
             "completed_at": cycle.completed_at,
             "stages": stages,
+            "active_agent": trace["active_agent"],
+            "trace": trace,
             "workflow_counts": counts,
             "errors": errors[:50],
             "sources": {

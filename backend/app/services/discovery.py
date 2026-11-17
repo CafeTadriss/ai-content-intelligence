@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.domain.search_variants import PERSIAN_QUERY_VARIANTS
 from app.models.catalog import Category, Course, Keyword
 from app.models.discovery import DiscoveryCycle, Topic, TopicSource
 from app.models.enums import (
@@ -35,6 +36,7 @@ from app.repositories.discovery import (
     WorkflowRunRepository,
 )
 from app.repositories.sources import InputSourceRepository
+from app.services.cancellation import CANCEL_MESSAGE, WorkflowCancelled, ensure_not_cancelled
 from app.services.runtime_settings import RuntimeSettingsService
 from app.services.topic_processing import (
     ScoringInput,
@@ -47,6 +49,20 @@ from app.services.topic_processing import (
 logger = logging.getLogger(__name__)
 
 CATEGORY_ORDER = ("ai", "academic")
+
+
+@dataclass(frozen=True)
+class QueryTerm:
+    """A keyword ready to be sent to the search provider.
+
+    Persian variants are generated at runtime and therefore have no persisted
+    keyword id; ``original_keyword_id`` is simply left empty for those topics.
+    """
+
+    keyword: str
+    language: str
+    id: uuid.UUID | None = None
+
 
 
 @dataclass
@@ -160,6 +176,7 @@ class DiscoveryService:
 
         try:
             for category_slug in CATEGORY_ORDER:
+                ensure_not_cancelled(self.db, workflow.id)
                 stats = self._discover_category(
                     cycle=cycle,
                     category=category_by_slug.get(category_slug),
@@ -172,7 +189,7 @@ class DiscoveryService:
 
             # Score all newly discovered topics, including any left from a previous
             # partial run. Scoring never overwrites human approval decisions.
-            result.topics_scored = self.score_cycle(cycle.id)
+            result.topics_scored = self.score_cycle(cycle.id, workflow_id=workflow.id)
 
             if result.total_discovered == 0 and any(category.failed_queries for category in result.categories):
                 result.status = DiscoveryCycleStatus.FAILED.value
@@ -204,6 +221,34 @@ class DiscoveryService:
                     "workflow_id": str(workflow.id),
                     "cycle_id": str(cycle.id),
                     "extra_fields": result.as_metadata(),
+                },
+            )
+            return result
+        except WorkflowCancelled as exc:
+            self.db.rollback()
+            cycle = self.cycles.get(workflow.discovery_cycle_id)
+            if cycle is not None:
+                cycle.status = DiscoveryCycleStatus.CANCELLED.value
+                cycle.completed_at = datetime.now(UTC)
+                cycle.error_message = None
+            workflow = self.workflows.get(workflow.id)
+            if workflow is not None:
+                workflow.status = WorkflowStatus.CANCELLED.value
+                workflow.completed_at = datetime.now(UTC)
+                workflow.error_message = None
+                workflow.extra_metadata = {
+                    **(workflow.extra_metadata or {}),
+                    "cancelled": True,
+                    "cancel_message": str(exc) or CANCEL_MESSAGE,
+                    "categories": [category.as_dict() for category in result.categories],
+                }
+            self.db.commit()
+            result.status = DiscoveryCycleStatus.CANCELLED.value
+            logger.info(
+                "discovery_cancelled",
+                extra={
+                    "workflow_id": str(workflow.id if workflow else None),
+                    "cycle_id": str(cycle.id if cycle else None),
                 },
             )
             return result
@@ -251,6 +296,8 @@ class DiscoveryService:
         stats.discovered = len(existing_by_normalized)
         category_courses = [course for course in self.courses.list(category_id=category.id, is_active=True)[0]]
 
+        ensure_not_cancelled(self.db, workflow.id)
+
         # Manual sources are priority 1 and are attached to the cycle before any
         # automated search runs, so they always get the first available slots.
         linked_sources = self._discover_input_sources(
@@ -259,6 +306,7 @@ class DiscoveryService:
             existing_by_normalized=existing_by_normalized,
             stats=stats,
             target=target,
+            workflow=workflow,
         )
         if linked_sources:
             logger.info(
@@ -268,17 +316,24 @@ class DiscoveryService:
 
         category_keywords = keywords.get(category.id, [])
         limits = self.runtime.get_limits()
-        category_keywords = category_keywords[: limits["discovery_max_queries_per_category"]]
+        # Persian variants are generated at runtime and interleaved with the
+        # persisted keywords, so a tight per-category query budget still runs
+        # Persian searches instead of dropping them behind English queries.
+        query_terms = self._build_query_terms(slug, category_keywords)[
+            : limits["discovery_max_queries_per_category"]
+        ]
 
-        for index, keyword in enumerate(category_keywords):
+        for index, term in enumerate(query_terms):
             if stats.discovered >= target:
                 break
 
+            ensure_not_cancelled(self.db, workflow.id)
+
             try:
                 search_results = self.search_provider.search(
-                    keyword.keyword,
+                    term.keyword,
                     max_results=limits["discovery_results_per_keyword"],
-                    language=keyword.language,
+                    language=term.language,
                 )
                 stats.queries += 1
             except Exception as exc:
@@ -287,7 +342,7 @@ class DiscoveryService:
                     "discovery_query_failed",
                     extra={
                         "cycle_id": str(cycle.id),
-                        "extra_fields": {"keyword": keyword.keyword, "error": str(exc)},
+                        "extra_fields": {"keyword": term.keyword, "error": str(exc)},
                     },
                 )
                 continue
@@ -298,7 +353,7 @@ class DiscoveryService:
                 created = self._ingest_result(
                     cycle=cycle,
                     category=category,
-                    keyword=keyword,
+                    term=term,
                     search_result=search_result,
                     existing_by_normalized=existing_by_normalized,
                 )
@@ -315,16 +370,17 @@ class DiscoveryService:
             workflow.progress = min(80, int(80 * total_discovered / max(1, total_target)))
             workflow.extra_metadata = {
                 "current_category": slug,
-                "current_keyword": keyword.keyword,
+                "current_keyword": term.keyword,
+                "current_language": term.language,
                 "query_index": index + 1,
-                "query_total": len(category_keywords),
+                "query_total": len(query_terms),
                 "categories": [c.as_dict() for c in result.categories] + [stats.as_dict()],
             }
             self.db.commit()
 
             if (
                 self.sleep_between_queries
-                and index < len(category_keywords) - 1
+                and index < len(query_terms) - 1
                 and self.settings.discovery_request_delay_seconds > 0
                 and stats.discovered < target
             ):
@@ -342,6 +398,34 @@ class DiscoveryService:
         )
         return stats
 
+    def _build_query_terms(self, category_slug: str, keywords: list[Keyword]) -> list[QueryTerm]:
+        """Merge configured keywords with runtime Persian variants.
+
+        Persian terms come first and alternate with the configured keywords so
+        both languages stay inside a tight query cap. Exact duplicates are
+        dropped to avoid paying for the same search twice.
+        """
+
+        persian = [
+            QueryTerm(keyword=term, language="fa")
+            for term in PERSIAN_QUERY_VARIANTS.get(category_slug, [])
+        ]
+        configured = [
+            QueryTerm(keyword=keyword.keyword, language=keyword.language, id=keyword.id)
+            for keyword in keywords
+        ]
+        terms: list[QueryTerm] = []
+        seen: set[tuple[str, str]] = set()
+        for index in range(max(len(persian), len(configured))):
+            for candidate in (persian[index:index + 1], configured[index:index + 1]):
+                for term in candidate:
+                    key = (term.keyword.strip().lower(), term.language)
+                    if not term.keyword.strip() or key in seen:
+                        continue
+                    seen.add(key)
+                    terms.append(term)
+        return terms
+
     def _discover_input_sources(
         self,
         *,
@@ -350,6 +434,7 @@ class DiscoveryService:
         existing_by_normalized: dict[str, Topic],
         stats: CategoryDiscoveryStats,
         target: int,
+        workflow: WorkflowRun,
     ) -> int:
         """Promote pending manual/auto input sources into cycle topics.
 
@@ -359,6 +444,7 @@ class DiscoveryService:
         pending: list[InputSource] = self.input_sources.list_pending_for_category(category.id, limit=target)
         linked = 0
         for source in pending:
+            ensure_not_cancelled(self.db, workflow.id)
             if stats.discovered >= target:
                 break
             title = clean_title(
@@ -430,7 +516,7 @@ class DiscoveryService:
         *,
         cycle: DiscoveryCycle,
         category: Category,
-        keyword: Keyword,
+        term: QueryTerm,
         search_result: SearchResult,
         existing_by_normalized: dict[str, Topic],
     ) -> bool:
@@ -450,12 +536,12 @@ class DiscoveryService:
                     category_id=category.id,
                     title=title,
                     normalized_title=normalized[:512],
-                    original_keyword_id=keyword.id,
+                    original_keyword_id=term.id,
                     description=(search_result.snippet or "")[:4000] or None,
                     source_metadata={
                         "provider": search_result.provider,
-                        "keyword": keyword.keyword,
-                        "keyword_language": keyword.language,
+                        "keyword": term.keyword,
+                        "keyword_language": term.language,
                         "input_method": InputMethod.AUTOMATED.value,
                         "input_priority": 2,
                     },
@@ -481,7 +567,7 @@ class DiscoveryService:
             )
         return created
 
-    def score_cycle(self, cycle_id: uuid.UUID) -> int:
+    def score_cycle(self, cycle_id: uuid.UUID, *, workflow_id: uuid.UUID | None = None) -> int:
         topics = self.topics.list_scorable(cycle_id)
         if not topics:
             return 0
@@ -493,6 +579,8 @@ class DiscoveryService:
 
         scored = 0
         for topic in topics:
+            if workflow_id is not None:
+                ensure_not_cancelled(self.db, workflow_id)
             keyword = topic.original_keyword.keyword if topic.original_keyword else topic.title
             data = ScoringInput(
                 title=topic.title,

@@ -26,6 +26,7 @@ from app.models.workflow import WorkflowRun
 from app.repositories.content import ContentRepository
 from app.repositories.discovery import DiscoveryCycleRepository, WorkflowRunRepository
 from app.repositories.research import ResearchRepository
+from app.services.cancellation import ensure_not_cancelled
 from app.services.content import refresh_package_statuses
 from app.writers.base.validators import (
     extract_urls,
@@ -127,6 +128,7 @@ class QualityControlService:
             return result
 
         for index, item in enumerate(targets):
+            ensure_not_cancelled(self.db, workflow.id)
             evaluation = self.evaluate_item(item)
             self.persist_evaluation(item, evaluation)
             if evaluation.passed:

@@ -38,6 +38,7 @@ from app.repositories.discovery import (
 )
 from app.repositories.research import ResearchRepository
 from app.schemas.research import ResearchBriefDraft
+from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
 from app.services.topic_processing import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ class SourceEvidence:
     quality: str
     quality_score: int
     extraction_status: str
+    provider: str = "unknown"
 
 
 @dataclass
@@ -159,13 +161,18 @@ class ResearchService:
     ) -> ResearchCycleResult:
         approved = self.topics.list_approved(cycle_id)
         if not approved:
-            raise BusinessRuleError("No approved topics are available for research. Submit 15/15 approvals first.")
+            raise BusinessRuleError(
+                "No approved topics are available for research. Submit the approvals first."
+            )
 
         result = ResearchCycleResult(cycle_id=cycle_id, status=ResearchRunStatus.RUNNING.value)
         total = len(approved)
         for index, topic in enumerate(approved):
+            ensure_not_cancelled(self.db, workflow.id)
             try:
                 topic_result = self.research_topic(topic, workflow=workflow, force=force)
+            except WorkflowCancelled:
+                raise
             except Exception as exc:
                 logger.exception(
                     "research_topic_failed",
@@ -187,7 +194,7 @@ class ResearchService:
             self.db.commit()
 
         counts = result.counts
-        if counts["completed"] + counts["partial"] == 0:
+        if counts["completed"] + counts["partial"] + counts["skipped"] == 0:
             result.status = ResearchRunStatus.FAILED.value
         elif counts["failed"] > 0 or counts["partial"] > 0:
             result.status = ResearchRunStatus.PARTIAL.value
@@ -230,7 +237,7 @@ class ResearchService:
         self.db.commit()
 
         try:
-            evidence, source_rows = self._collect_sources(topic, run)
+            evidence, source_rows = self._collect_sources(topic, run, workflow=workflow)
             run.extra_metadata = {
                 "force": force,
                 "sources_total": len(source_rows),
@@ -257,6 +264,7 @@ class ResearchService:
                     "index": item.index,
                     "title": item.title,
                     "url": item.url,
+                    "provider": item.provider,
                     "quality": item.quality,
                     "quality_score": item.quality_score,
                     "extraction_status": item.extraction_status,
@@ -315,6 +323,15 @@ class ResearchService:
                 brief_version=brief.version,
                 source_count=len(evidence),
             )
+        except WorkflowCancelled:
+            self.db.rollback()
+            run = self.research.get_run(run.id)
+            if run is not None and run.status == ResearchRunStatus.RUNNING.value:
+                run.status = ResearchRunStatus.FAILED.value
+                run.completed_at = datetime.now(UTC)
+                run.error_message = "Research cancelled by user."
+                self.db.commit()
+            raise
         except Exception as exc:
             self.db.rollback()
             run = self.research.get_run(run.id)
@@ -378,13 +395,16 @@ class ResearchService:
 
     # ----------------------------------------------------------------- private
 
-    def _collect_sources(self, topic: Topic, run: ResearchRun) -> tuple[list[SourceEvidence], list[ResearchSource]]:
-        candidates = self._gather_candidates(topic)
+    def _collect_sources(
+        self, topic: Topic, run: ResearchRun, *, workflow: WorkflowRun
+    ) -> tuple[list[SourceEvidence], list[ResearchSource]]:
+        candidates = self._gather_candidates(topic, workflow=workflow)
         evidence: list[SourceEvidence] = []
         source_rows: list[ResearchSource] = []
         seen_urls: set[str] = set()
 
         for candidate in candidates:
+            ensure_not_cancelled(self.db, workflow.id)
             if candidate.url in seen_urls:
                 continue
             seen_urls.add(candidate.url)
@@ -462,6 +482,7 @@ class ResearchService:
                         quality=quality,
                         quality_score=score,
                         extraction_status=status,
+                        provider=(source_row.source_metadata or {}).get("provider", "unknown"),
                     )
                 )
             elif source_row.snippet and not self.settings.research_require_extracted_source:
@@ -474,11 +495,12 @@ class ResearchService:
                         quality=quality,
                         quality_score=score,
                         extraction_status=ExtractionStatus.SKIPPED.value,
+                        provider=(source_row.source_metadata or {}).get("provider", "unknown"),
                     )
                 )
         return evidence, source_rows
 
-    def _gather_candidates(self, topic: Topic) -> list[SourceCandidate]:
+    def _gather_candidates(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
         candidates: list[SourceCandidate] = []
         for source in topic.sources:
             candidates.append(
@@ -497,6 +519,7 @@ class ResearchService:
             queries.append(keyword)
 
         for query in queries:
+            ensure_not_cancelled(self.db, workflow.id)
             try:
                 results = self.search_provider.search(
                     query,

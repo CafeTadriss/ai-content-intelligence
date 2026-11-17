@@ -1,4 +1,4 @@
-"""Human topic approval with strict 15/15 category validation."""
+"""Human topic approval with strict per-category validation."""
 
 from __future__ import annotations
 
