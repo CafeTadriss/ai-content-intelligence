@@ -295,7 +295,7 @@ function ApprovalColumn({
       </div>
       <div className="approval-foot">
         <ProgressBar current={selectedCount} total={required || 1} tone={selectedCount === required && required > 0 ? "green" : "amber"} />
-        <span className="muted small">{faPercent(selectedCount, required || 1)} از هدف</span>
+        <span className="muted small">{faPercent(selectedCount, required || 1)} از هدف تأیید</span>
       </div>
     </SectionCard>
   );
