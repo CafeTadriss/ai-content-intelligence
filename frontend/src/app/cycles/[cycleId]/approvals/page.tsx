@@ -5,9 +5,10 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
+import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
-import type { ApprovalStatus, ApprovalValidation, Page, Topic } from "@/lib/types";
+import type { ApprovalStatus, ApprovalSubmitResponse, ApprovalValidation, Page, Topic } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 interface DecisionInput {
@@ -57,7 +58,10 @@ export default function ApprovalsPage() {
 
   const selectedAi = [...selected].filter((id) => topicById.get(id)?.category_slug === "ai").length;
   const selectedAcademic = [...selected].filter((id) => topicById.get(id)?.category_slug === "academic").length;
-  const isValid = selectedAi === 15 && selectedAcademic === 15;
+  const requiredAi = status.data?.required.ai ?? 0;
+  const requiredAcademic = status.data?.required.academic ?? 0;
+  const requiredTotal = requiredAi + requiredAcademic;
+  const isValid = requiredTotal > 0 && selectedAi === requiredAi && selectedAcademic === requiredAcademic;
 
   function toggle(topic: Topic) {
     setValidation(null);
@@ -108,11 +112,17 @@ export default function ApprovalsPage() {
     setError(null);
     setNotice(null);
     try {
-      await apiPost<ApprovalStatus>(`/cycles/${cycleId}/approvals`, {
+      const result = await apiPost<ApprovalSubmitResponse>(`/cycles/${cycleId}/approvals`, {
         reviewer_id: reviewer.trim() || "editor",
         decisions: buildDecisions(),
       });
-      setNotice("تصمیم‌های تأیید ثبت شد. اکنون می‌توانید انتخاب ریلز و بلندمدت را انجام دهید.");
+      if (result.advanced) {
+        setNotice(
+          "تصمیم‌های تأیید ثبت شد و پژوهش به‌صورت خودکار آغاز شد. می‌توانید در صفحه پژوهش پیشرفت را ببینید.",
+        );
+      } else {
+        setNotice("تصمیم‌های تأیید ثبت شد. اکنون می‌توانید انتخاب ریلز و بلندمدت را انجام دهید.");
+      }
       status.reload();
       topics.reload();
     } catch (caught) {
@@ -126,7 +136,11 @@ export default function ApprovalsPage() {
     <>
       <PageHeader
         title="تأیید موضوعات"
-        subtitle="دقیقاً ۱۵ موضوع هوش مصنوعی و ۱۵ موضوع آکادمیک را تأیید کنید؛ بقیه از چرخه خارج می‌شوند."
+        subtitle={
+          requiredTotal > 0
+            ? `دقیقاً ${faNumber(requiredAi)} موضوع هوش مصنوعی و ${faNumber(requiredAcademic)} موضوع آکادمیک را تأیید کنید؛ بقیه از چرخه خارج می‌شوند.`
+            : "تعداد هدف تأیید از تنظیمات نویسنده خوانده می‌شود."
+        }
         actions={
           <Link className="button button-ghost" href={`/cycles/${cycleId}/topics`}>
             مشاهده همه موضوعات
@@ -139,17 +153,17 @@ export default function ApprovalsPage() {
 
       <div className="approval-bar">
         <div className="approval-counts">
-          <div className={selectedAi === 15 ? "approval-count is-done" : "approval-count"}>
+          <div className={selectedAi === requiredAi && requiredAi > 0 ? "approval-count is-done" : "approval-count"}>
             <span>هوش مصنوعی</span>
-            <strong>{faNumber(selectedAi)} / ۱۵</strong>
+            <strong>{faNumber(selectedAi)} / {faNumber(requiredAi)}</strong>
           </div>
-          <div className={selectedAcademic === 15 ? "approval-count is-done" : "approval-count"}>
+          <div className={selectedAcademic === requiredAcademic && requiredAcademic > 0 ? "approval-count is-done" : "approval-count"}>
             <span>آکادمیک</span>
-            <strong>{faNumber(selectedAcademic)} / ۱۵</strong>
+            <strong>{faNumber(selectedAcademic)} / {faNumber(requiredAcademic)}</strong>
           </div>
           <div className="approval-count">
             <span>مجموع</span>
-            <strong>{faNumber(selected.size)} / ۳۰</strong>
+            <strong>{faNumber(selected.size)} / {faNumber(requiredTotal)}</strong>
           </div>
         </div>
         <div className="approval-actions">
@@ -160,7 +174,7 @@ export default function ApprovalsPage() {
             اعتبارسنجی
           </button>
           <button type="button" className="button" onClick={submitSelection} disabled={busy || !isValid}>
-            ثبت تأیید ۱۵/۱۵
+            ثبت تأیید نهایی
           </button>
         </div>
       </div>
@@ -185,7 +199,7 @@ export default function ApprovalsPage() {
           </label>
           <div className="filter-note">
             <span className="muted small">انتخاب‌شده‌ها با رنگ سبز مشخص می‌شوند.</span>
-            <ProgressBar current={selected.size} total={30} tone={isValid ? "green" : "amber"} />
+            <ProgressBar current={selected.size} total={requiredTotal} tone={isValid ? "green" : "amber"} />
           </div>
         </div>
       </Card>
@@ -196,7 +210,7 @@ export default function ApprovalsPage() {
       {!topics.loading && (topics.data?.items.length ?? 0) === 0 ? (
         <EmptyState
           title="موضوعی برای تأیید وجود ندارد"
-          description="ابتدا کشف موضوع را اجرا کنید تا ۶۰ کاندید ساخته شود."
+          description="ابتدا کشف موضوع را اجرا کنید تا کاندیدها ساخته شوند."
           action={<Link className="button" href={`/cycles/${cycleId}/discovery`}>رفتن به کشف موضوع</Link>}
         />
       ) : null}
@@ -205,19 +219,21 @@ export default function ApprovalsPage() {
         <div className="approval-columns">
           <ApprovalColumn
             title="هوش مصنوعی"
-            description="۱۵ موضوع نهایی"
+            description={`${faNumber(requiredAi)} موضوع نهایی`}
             topics={aiTopics}
             selected={selected}
             onToggle={toggle}
             tone="violet"
+            required={requiredAi}
           />
           <ApprovalColumn
             title="آکادمیک"
-            description="۱۵ موضوع نهایی"
+            description={`${faNumber(requiredAcademic)} موضوع نهایی`}
             topics={academicTopics}
             selected={selected}
             onToggle={toggle}
             tone="green"
+            required={requiredAcademic}
           />
         </div>
       ) : null}
@@ -232,6 +248,7 @@ function ApprovalColumn({
   selected,
   onToggle,
   tone,
+  required,
 }: {
   title: string;
   description: string;
@@ -239,6 +256,7 @@ function ApprovalColumn({
   selected: Set<string>;
   onToggle: (topic: Topic) => void;
   tone: "violet" | "green";
+  required: number;
 }) {
   const selectedCount = topics.filter((topic) => selected.has(topic.id)).length;
   return (
@@ -259,6 +277,7 @@ function ApprovalColumn({
                 <span className="approval-meta">
                   <span className="mono">امتیاز {faNumber(topic.overall_score.toFixed(1))}</span>
                   <span>بلندمدت: {topic.long_form_suitability}</span>
+                  <OriginBadge provider={topicOrigin(topic)} />
                   <Link
                     href={`/cycles/${topic.discovery_cycle_id}/topics/${topic.id}`}
                     className="text-link"
@@ -275,8 +294,8 @@ function ApprovalColumn({
         })}
       </div>
       <div className="approval-foot">
-        <ProgressBar current={selectedCount} total={15} tone={selectedCount === 15 ? "green" : "amber"} />
-        <span className="muted small">{faPercent(selectedCount, 15)} از هدف</span>
+        <ProgressBar current={selectedCount} total={required || 1} tone={selectedCount === required && required > 0 ? "green" : "amber"} />
+        <span className="muted small">{faPercent(selectedCount, required || 1)} از هدف</span>
       </div>
     </SectionCard>
   );

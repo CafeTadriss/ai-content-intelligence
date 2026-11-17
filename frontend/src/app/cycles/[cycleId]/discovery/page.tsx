@@ -6,10 +6,11 @@ import { useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
 import { CycleInputTools } from "@/components/cycle-input-tools";
+import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { faDate, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { DiscoveryProgress, WorkflowStartResponse } from "@/lib/types";
-import { useResource } from "@/lib/use-api";
+import { usePolling, useResource } from "@/lib/use-api";
 
 export default function DiscoveryPage() {
   const params = useParams<{ cycleId: string }>();
@@ -19,6 +20,8 @@ export default function DiscoveryPage() {
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  usePolling(isCancellable(progress.data?.workflow?.status), progress.reload, 4000);
 
   async function start() {
     setError(null);
@@ -36,7 +39,11 @@ export default function DiscoveryPage() {
     <>
       <PageHeader
         title="کشف موضوع"
-        subtitle="جست‌وجوی هدفمند در منابع وب برای رسیدن به ۳۰ کاندید هوش مصنوعی و ۳۰ کاندید آکادمیک."
+        subtitle={
+          progress.data
+            ? `جست‌وجوی هدفمند وب و منابع دستی برای رسیدن به ${faNumber(progress.data.total_target)} کاندید (${faNumber(progress.data.total_discovered)} کشف‌شده).`
+            : "جست‌وجوی هدفمند وب و منابع دستی؛ هدف‌ها از تنظیمات نویسنده خوانده می‌شوند."
+        }
         actions={
           <div className="header-actions">
             <Badge tone={statusTone(progress.data?.status ?? "pending")}>
@@ -98,6 +105,17 @@ export default function DiscoveryPage() {
                   {progress.data.workflow.error_message ? (
                     <InlineAlert tone="error" title="خطای اجرا">{progress.data.workflow.error_message}</InlineAlert>
                   ) : null}
+                  {isCancellable(progress.data.workflow.status) ? (
+                    <div className="button-row">
+                      <CancelWorkflowButton
+                        workflowId={progress.data.workflow.id}
+                        onCancelled={() => {
+                          setNotice("اجرای کشف لغو شد؛ نتایج ثبت‌شده حفظ می‌شوند.");
+                          progress.reload();
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <EmptyState
@@ -107,9 +125,9 @@ export default function DiscoveryPage() {
               )}
             </SectionCard>
 
-            <SectionCard title="گام بعدی" description="پس از رسیدن به ۳۰ + ۳۰ کاندید">
+            <SectionCard title="گام بعدی" description="پس از رسیدن به هدف کشف">
               <p className="muted">
-                موضوعات کشف‌شده را بررسی کنید، امتیازها و منابع را ببینید و سپس دقیقاً ۱۵ موضوع از هر دسته را تأیید کنید.
+                موضوعات کشف‌شده را بررسی کنید، منبع هر موضوع را ببینید و سپس موضوعات را در صفحه تأیید نهایی کنید.
               </p>
               <div className="button-row">
                 <Link className="button" href={`/cycles/${cycleId}/topics`}>

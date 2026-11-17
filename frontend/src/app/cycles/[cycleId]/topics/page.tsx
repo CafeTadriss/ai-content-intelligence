@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { Badge, Card, EmptyState, ErrorState, LoadingBlock, PageHeader, SectionCard } from "@/components/ui";
 import { apiGet } from "@/lib/api";
 import { CATEGORY_LABELS, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
@@ -40,7 +41,7 @@ export default function TopicsPage() {
         subtitle="امتیازها، دلیل پیشنهاد، مناسب‌بودن برای محتوای بلند و منابع هر کاندید."
         actions={
           <Link className="button button-ghost" href={`/cycles/${cycleId}/approvals`}>
-            رفتن به تأیید ۱۵/۱۵
+            رفتن به تأیید موضوعات
           </Link>
         }
       />
@@ -104,6 +105,7 @@ export default function TopicsPage() {
                 <tr>
                   <th>موضوع</th>
                   <th>دسته</th>
+                  <th>منبع</th>
                   <th>امتیاز</th>
                   <th>بلندمدت</th>
                   <th>منابع</th>
@@ -123,6 +125,9 @@ export default function TopicsPage() {
                       <Badge tone={topic.category_slug === "ai" ? "violet" : "green"}>
                         {labelOf(CATEGORY_LABELS, topic.category_slug)}
                       </Badge>
+                    </td>
+                    <td>
+                      <OriginBadge provider={topicOrigin(topic)} />
                     </td>
                     <td>
                       <span className="mono">{faNumber(topic.overall_score.toFixed(1))}</span>

@@ -4,7 +4,14 @@ import { useMemo, useState } from "react";
 
 import { Badge, EmptyState, Field, InlineAlert, SectionCard } from "@/components/ui";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
-import { faDate, faNumber } from "@/lib/format";
+import {
+  faDate,
+  faNumber,
+  INPUT_METHOD_LABELS,
+  labelOf,
+  SOURCE_TYPE_LABELS,
+  sourceTypeTone,
+} from "@/lib/format";
 import type { Category, CycleSourceList, CycleToolResult, InputContract } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -245,9 +252,15 @@ export function CycleInputTools({ cycleId }: { cycleId: string }) {
                 <div className="mini-row" key={source.source_id}>
                   <span>
                     {source.title ?? source.original_url ?? "بدون عنوان"}{" "}
+                    <Badge tone={sourceTypeTone(source.source_type)}>
+                      {labelOf(SOURCE_TYPE_LABELS, source.source_type)}
+                    </Badge>{" "}
                     <Badge tone={source.priority === 1 ? "violet" : "sky"}>
                       {source.priority === 1 ? "دستی · ۱" : "خودکار · ۲"}
-                    </Badge>
+                    </Badge>{" "}
+                    <span className="muted tiny">
+                      {labelOf(INPUT_METHOD_LABELS, source.input_method)}
+                    </span>
                   </span>
                   <span className="inline-between small">
                     {status ? <Badge tone={duplicateTone(status)}>{DUPLICATE_LABELS[status] ?? status}</Badge> : null}

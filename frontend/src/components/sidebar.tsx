@@ -69,7 +69,7 @@ export function Sidebar() {
 
       <div className="sidebar-foot">
         <span className="live-dot" />
-        <span>۷۲ خروجی هفتگی</span>
+        <span>چرخه تولید هفتگی</span>
       </div>
     </aside>
   );

@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
+import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet, apiPost, downloadUrl, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CHANNEL_ORDER, faNumber, labelOf, STATUS_LABELS, statusTone, truncate } from "@/lib/format";
 import type { ContentItem, ContentPackage, ContentProgress, Page, WorkflowStartResponse } from "@/lib/types";
@@ -87,11 +88,15 @@ export default function ContentPackagesPage() {
     <>
       <PageHeader
         title="بسته‌های محتوا"
-        subtitle="۳۰ بسته موضوعی و ۷۲ خروجی در چهار کانال؛ هر بسته از یک بریف پژوهشی تغذیه می‌شود."
+        subtitle={
+          progress.data
+            ? `${faNumber(progress.data.expected_total)} خروجی در چهار کانال؛ ${faNumber(progress.data.ready_total)} آماده است.`
+            : "هر بسته از یک بریف پژوهشی تغذیه می‌شود و وضعیت هر کانال جداگانه نمایش داده می‌شود."
+        }
         actions={
           <div className="header-actions">
             <button type="button" className="button" onClick={startGeneration} disabled={busy}>
-              تولید / تکمیل ۷۲ خروجی
+              تولید / تکمیل خروجی‌ها
             </button>
             <button type="button" className="button button-ghost" onClick={startQuality} disabled={busy}>
               شروع کنترل کیفیت
@@ -152,7 +157,7 @@ export default function ContentPackagesPage() {
           {progress.data.workflow ? (
             <Card>
               <div className="inline-between">
-                <span className="field-label">وضعیت تولید ۷۲ خروجی</span>
+                <span className="field-label">وضعیت جریان تولید محتوا</span>
                 <Badge tone={statusTone(progress.data.workflow.status)}>
                   {labelOf(STATUS_LABELS, progress.data.workflow.status)}
                 </Badge>
@@ -167,6 +172,19 @@ export default function ContentPackagesPage() {
                 <InlineAlert tone="error" title="خطای اجرا">
                   {progress.data.workflow.error_message}
                 </InlineAlert>
+              ) : null}
+              {isCancellable(progress.data.workflow.status) ? (
+                <div className="button-row">
+                  <CancelWorkflowButton
+                    workflowId={progress.data.workflow.id}
+                    onCancelled={() => {
+                      setNotice("اجرای تولید محتوا لغو شد؛ خروجی‌های ساخته‌شده حفظ می‌شوند.");
+                      progress.reload();
+                      packages.reload();
+                      items.reload();
+                    }}
+                  />
+                </div>
               ) : null}
             </Card>
           ) : null}

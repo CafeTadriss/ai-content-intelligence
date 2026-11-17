@@ -153,6 +153,11 @@ export interface ApprovalValidation {
   warnings: string[];
 }
 
+export interface ApprovalSubmitResponse extends ApprovalStatus {
+  research_workflow_id: string | null;
+  advanced: boolean;
+}
+
 export interface SelectedTopic {
   id: string;
   title: string;
@@ -429,11 +434,87 @@ export interface CycleMonitoring {
   started_at: string | null;
   completed_at: string | null;
   stages: MonitoringStage[];
+  active_agent: ActiveAgent | null;
+  trace: PipelineTrace;
   workflow_counts: Record<string, number>;
   errors: MonitoringError[];
   sources: { total: number; failed: number; attached: number };
   workflows: MonitoringWorkflow[];
   generated_at: string;
+}
+
+export interface TraceLink {
+  label: string;
+  value: string;
+}
+
+export interface TraceToolCall {
+  name: string;
+  label: string;
+  detail: string;
+  status: string;
+  count?: number;
+}
+
+export interface TraceEntry {
+  stage: string;
+  agent: string;
+  agent_label: string;
+  description: string;
+  workflow_id: string;
+  status: string;
+  progress: number;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  inputs: TraceLink[];
+  outputs: TraceLink[];
+  tool_calls: TraceToolCall[];
+  error: string | null;
+}
+
+export interface ActiveAgent {
+  stage: string;
+  agent: string;
+  agent_label: string;
+  workflow_id: string;
+  status: string;
+  progress: number;
+  started_at: string | null;
+  current_step: string | null;
+}
+
+export interface PipelineTrace {
+  cycle_id: string;
+  active_agent: ActiveAgent | null;
+  entries: TraceEntry[];
+  generated_at: string;
+}
+
+export type ToolHealthStatus = "ok" | "degraded" | "unavailable" | "not_configured";
+
+export interface ToolHealthItem {
+  key: string;
+  name: string;
+  status: ToolHealthStatus;
+  detail: string;
+  latency_ms: number | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ToolHealthSummary {
+  ok: number;
+  degraded: number;
+  unavailable: number;
+  not_configured: number;
+  total: number;
+}
+
+export interface ToolHealthResponse {
+  live: boolean;
+  generated_at: string;
+  tools: ToolHealthItem[];
+  summary: ToolHealthSummary;
 }
 
 export interface WorkflowStartResponse {

@@ -50,6 +50,7 @@ export const STATUS_LABELS: Record<string, string> = {
   skipped: "ردشده/رد شده",
   draft: "پیش‌نویس",
   submitted: "ثبت‌شده",
+  cancelled: "لغو‌شده",
 };
 
 export const CATEGORY_LABELS: Record<string, string> = {
@@ -72,6 +73,14 @@ export function labelOf(map: Record<string, string>, value: string | null | unde
 export function truncate(value: string, max = 140): string {
   if (value.length <= max) return value;
   return `${value.slice(0, max - 1).trimEnd()}…`;
+}
+
+export function faDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  if (seconds < 60) return `${faNumber(Math.max(0, Math.round(seconds)))} ثانیه`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return rest > 0 ? `${faNumber(minutes)} دقیقه و ${faNumber(rest)} ثانیه` : `${faNumber(minutes)} دقیقه`;
 }
 
 export type Tone = "neutral" | "green" | "amber" | "red" | "sky" | "rose" | "violet";
@@ -97,6 +106,66 @@ export function statusTone(status: string): Tone {
   if (["running", "generating", "review"].includes(status)) return "amber";
   if (["partial", "needs_review", "changes_requested"].includes(status)) return "amber";
   return "neutral";
+}
+
+export const PROVIDER_LABELS: Record<string, string> = {
+  duckduckgo: "وب · DuckDuckGo",
+  web: "صفحه وب",
+  web_search: "جست‌وجوی وب",
+  youtube: "یوتیوب",
+  youtube_latest: "یوتیوب · تازه‌ترین",
+  youtube_popular: "یوتیوب · محبوب",
+  rss: "فید RSS",
+  manual: "ورودی دستی",
+  input: "منبع ورودی",
+  fake: "منبع آزمایشی",
+  unknown: "نامشخص",
+};
+
+export function providerLabel(provider: string | null | undefined): string {
+  if (!provider) return PROVIDER_LABELS.unknown ?? "نامشخص";
+  return PROVIDER_LABELS[provider.toLowerCase()] ?? provider;
+}
+
+export function providerTone(provider: string | null | undefined): Tone {
+  const key = (provider ?? "").toLowerCase();
+  if (key === "youtube" || key.startsWith("youtube_")) return "rose";
+  if (key === "rss") return "green";
+  if (key === "manual") return "violet";
+  if (key === "duckduckgo" || key === "web" || key === "web_search") return "sky";
+  return "neutral";
+}
+
+export function sourceProvider(metadata: Record<string, unknown>): string | null {
+  const value = metadata.provider;
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+export const TOOL_HEALTH_LABELS: Record<string, string> = {
+  ok: "سالم",
+  degraded: "ناقص",
+  unavailable: "در دسترس نیست",
+  not_configured: "تنظیم‌نشده",
+};
+
+export function toolHealthTone(status: string): Tone {
+  if (status === "ok") return "green";
+  if (status === "degraded") return "amber";
+  if (status === "not_configured") return "violet";
+  if (status === "unavailable") return "red";
+  return "neutral";
+}
+
+export const WORKFLOW_TYPE_LABELS: Record<string, string> = {
+  discovery: "کشف موضوع",
+  research: "پژوهش",
+  content_generation: "تولید محتوا",
+  quality_check: "کنترل کیفیت",
+};
+
+export function workflowTypeLabel(value: string | null | undefined): string {
+  if (!value) return "—";
+  return WORKFLOW_TYPE_LABELS[value] ?? value;
 }
 
 export const SOURCE_TYPE_LABELS: Record<string, string> = {

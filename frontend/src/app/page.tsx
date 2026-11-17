@@ -27,7 +27,7 @@ export default function DashboardPage() {
         <Card>
           <EmptyState
             title="اولین چرخه را بسازید"
-            description="هر چرخه از کشف ۶۰ موضوع آغاز می‌شود و با ۷۲ خروجی فارسی پایان می‌یابد."
+            description="هر چرخه از کشف موضوع آغاز می‌شود و با خروجی فارسی کانال‌ها پایان می‌یابد؛ هدف‌ها از تنظیمات نویسنده خوانده می‌شوند."
             action={
               <Link className="button" href="/cycles">
                 رفتن به مدیریت چرخه‌ها
@@ -58,7 +58,15 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
   const approvedTotal = Object.values(pipeline.approved).reduce((sum, value) => sum + value, 0);
   const discoveryTotal = pipeline.discovery_total;
   const contentTotal = Object.values(data.content_totals).reduce((sum, value) => sum + value, 0);
-  const contentExpected = 72;
+  const approvalExpected = Object.values(pipeline.approval_expected).reduce((sum, value) => sum + value, 0);
+  const reelsTotal = (pipeline.reels.ai ?? 0) + (pipeline.reels.academic ?? 0);
+  const reelsExpected = Object.values(pipeline.reels_expected).reduce((sum, value) => sum + value, 0);
+  const longTotal = (pipeline.long_form.ai ?? 0) + (pipeline.long_form.academic ?? 0);
+  const longExpected = Object.values(pipeline.long_form_expected).reduce((sum, value) => sum + value, 0);
+  const contentExpected = Object.values(data.content_by_channel).reduce(
+    (sum, bucket) => sum + (bucket?.expected ?? 0),
+    0,
+  );
 
   return (
     <>
@@ -89,21 +97,21 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
           value={faNumber(approvedTotal)}
           hint={`${faNumber(pipeline.approval_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.approval_expected.academic ?? 0)} آکادمیک`}
           tone="green"
-          progress={{ current: approvedTotal, total: 30 }}
+          progress={{ current: approvedTotal, total: approvalExpected }}
         />
         <StatCard
           label="انتخاب ریلز"
-          value={faNumber((pipeline.reels.ai ?? 0) + (pipeline.reels.academic ?? 0))}
-          hint="۷ + ۷ موضوع مستقل"
+          value={faNumber(reelsTotal)}
+          hint={`${faNumber(pipeline.reels_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.reels_expected.academic ?? 0)} آکادمیک`}
           tone="amber"
-          progress={{ current: (pipeline.reels.ai ?? 0) + (pipeline.reels.academic ?? 0), total: 14 }}
+          progress={{ current: reelsTotal, total: reelsExpected }}
         />
         <StatCard
           label="انتخاب بلندمدت"
-          value={faNumber((pipeline.long_form.ai ?? 0) + (pipeline.long_form.academic ?? 0))}
-          hint="منبع مشترک بلاگ و یوتیوب"
+          value={faNumber(longTotal)}
+          hint={`${faNumber(pipeline.long_form_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.long_form_expected.academic ?? 0)} آکادمیک`}
           tone="amber"
-          progress={{ current: (pipeline.long_form.ai ?? 0) + (pipeline.long_form.academic ?? 0), total: 14 }}
+          progress={{ current: longTotal, total: longExpected }}
         />
         <StatCard
           label="پژوهش تکمیل‌شده"
@@ -157,7 +165,7 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
         >
           <div className="funnel">
             <FunnelRow label="کشف موضوع" current={discoveryTotal} total={pipeline.discovery_expected} href={`/cycles/${cycle.id}/topics`} />
-            <FunnelRow label="تأیید انسانی" current={approvedTotal} total={30} href={`/cycles/${cycle.id}/approvals`} />
+            <FunnelRow label="تأیید انسانی" current={approvedTotal} total={approvalExpected} href={`/cycles/${cycle.id}/approvals`} />
             <FunnelRow label="پژوهش" current={pipeline.research_completed} total={pipeline.research_expected} href={`/cycles/${cycle.id}/research`} />
             <FunnelRow label="تولید محتوا" current={contentTotal} total={contentExpected} href={`/cycles/${cycle.id}/content`} />
           </div>
@@ -165,7 +173,7 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
 
         <SectionCard
           title="توزیع کانال‌ها"
-          description="۷۲ خروجی هفتگی در چهار کانال"
+          description={`${faNumber(contentExpected)} خروجی هفتگی در چهار کانال`}
           action={<Link className="text-link" href={`/cycles/${cycle.id}/content`}>بسته‌ها</Link>}
         >
           <div className="channel-list">

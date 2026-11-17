@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { Badge, Card, ErrorState, KeyValue, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
 import { apiGet } from "@/lib/api";
 import { CATEGORY_LABELS, faDate, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
@@ -29,6 +30,7 @@ export default function TopicDetailPage() {
         subtitle={data.description ?? "توضیحی برای این موضوع ثبت نشده است."}
         actions={
           <div className="header-actions">
+            <OriginBadge provider={topicOrigin(data)} prefix="منبع" />
             <Badge tone={statusTone(data.status)}>{labelOf(STATUS_LABELS, data.status)}</Badge>
             <Link className="button button-ghost" href={`/cycles/${cycleId}/topics`}>
               بازگشت به فهرست
@@ -93,7 +95,7 @@ export default function TopicDetailPage() {
                   <a href={source.url} target="_blank" rel="noreferrer noopener" className="table-link">
                     {source.title ?? source.url}
                   </a>
-                  <Badge tone="neutral">{source.provider}</Badge>
+                  <OriginBadge provider={source.provider} />
                 </div>
                 {source.snippet ? <p className="muted small">{source.snippet}</p> : null}
                 <span className="mono tiny">{source.url}</span>

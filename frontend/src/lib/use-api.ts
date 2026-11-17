@@ -42,3 +42,11 @@ export function useResource<T>(key: string, loader: () => Promise<T>): ResourceS
   const reload = useCallback(() => setVersion((current) => current + 1), []);
   return { data, loading, error, reload };
 }
+
+export function usePolling(enabled: boolean, reload: () => void, intervalMs = 4000): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(reload, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [enabled, reload, intervalMs]);
+}

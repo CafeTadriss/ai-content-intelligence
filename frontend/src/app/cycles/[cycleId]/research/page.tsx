@@ -5,10 +5,12 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
+import { OriginBadge, originFromMetadata } from "@/components/origin-badge";
+import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { CATEGORY_LABELS, faDate, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { ResearchBrief, ResearchProgress, WorkflowStartResponse } from "@/lib/types";
-import { useResource } from "@/lib/use-api";
+import { usePolling, useResource } from "@/lib/use-api";
 
 export default function ResearchPage() {
   const params = useParams<{ cycleId: string }>();
@@ -22,6 +24,8 @@ export default function ResearchPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  usePolling(isCancellable(progress.data?.workflow?.status), progress.reload, 4000);
 
   async function start() {
     setBusy(true);
@@ -85,9 +89,20 @@ export default function ResearchPage() {
                     <span>پایان: {faDate(progress.data.workflow.completed_at)}</span>
                   </div>
                   {progress.data.workflow.error_message ? <InlineAlert tone="error" title="خطای اجرا">{progress.data.workflow.error_message}</InlineAlert> : null}
+                  {isCancellable(progress.data.workflow.status) ? (
+                    <div className="button-row">
+                      <CancelWorkflowButton
+                        workflowId={progress.data.workflow.id}
+                        onCancelled={() => {
+                          setNotice("اجرای پژوهش لغو شد؛ بریف‌های ساخته‌شده حفظ می‌شوند.");
+                          progress.reload();
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : (
-                <EmptyState title="پژوهشی اجرا نشده" description="پس از تأیید ۳۰ موضوع، پژوهش را شروع کنید." />
+                <EmptyState title="پژوهشی اجرا نشده" description="پس از تأیید موضوعات، پژوهش را شروع کنید." />
               )}
             </SectionCard>
 
@@ -162,7 +177,10 @@ export default function ResearchPage() {
                           return (
                             <li key={`${brief.id}-${index}`}>
                               <a href={url} target="_blank" rel="noreferrer noopener">{title}</a>
-                              <span className="mono tiny">{url}</span>
+                              <span className="source-origin">
+                                <OriginBadge provider={originFromMetadata(source)} />
+                                <span className="mono tiny">{url}</span>
+                              </span>
                             </li>
                           );
                         })}

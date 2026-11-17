@@ -5,10 +5,11 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
+import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone, truncate } from "@/lib/format";
-import type { ContentItem, Page, QualitySummary, WorkflowStartResponse } from "@/lib/types";
-import { useResource } from "@/lib/use-api";
+import type { ContentItem, CycleMonitoring, Page, QualitySummary, WorkflowStartResponse } from "@/lib/types";
+import { usePolling, useResource } from "@/lib/use-api";
 
 export default function QualityPage() {
   const params = useParams<{ cycleId: string }>();
@@ -19,6 +20,12 @@ export default function QualityPage() {
   const items = useResource<Page<ContentItem>>(`quality-items:${cycleId}`, () =>
     apiGet<Page<ContentItem>>(`/cycles/${cycleId}/content/items`, { limit: 500 }),
   );
+  const monitoring = useResource<CycleMonitoring>(`quality-monitoring:${cycleId}`, () =>
+    apiGet<CycleMonitoring>(`/cycles/${cycleId}/monitoring`),
+  );
+  const qualityWorkflow =
+    monitoring.data?.workflows.find((workflow) => workflow.type === "quality_check") ?? null;
+  usePolling(isCancellable(qualityWorkflow?.status), monitoring.reload, 4000);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,6 +70,35 @@ export default function QualityPage() {
 
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success" title="شروع شد">{notice}</InlineAlert> : null}
+
+      {qualityWorkflow ? (
+        <Card>
+          <div className="inline-between">
+            <span className="field-label">وضعیت جریان کنترل کیفیت</span>
+            <div className="header-actions">
+              <Badge tone={statusTone(qualityWorkflow.status)}>{labelOf(STATUS_LABELS, qualityWorkflow.status)}</Badge>
+              <span className="mono small">{faNumber(qualityWorkflow.progress)}٪</span>
+            </div>
+          </div>
+          <ProgressBar current={qualityWorkflow.progress} total={100} />
+          {qualityWorkflow.error_message ? (
+            <InlineAlert tone="error" title="خطای اجرا">{qualityWorkflow.error_message}</InlineAlert>
+          ) : null}
+          {isCancellable(qualityWorkflow.status) ? (
+            <div className="button-row">
+              <CancelWorkflowButton
+                workflowId={qualityWorkflow.id}
+                onCancelled={() => {
+                  setNotice("اجرای کنترل کیفیت لغو شد؛ نتایج ثبت‌شده حفظ می‌شوند.");
+                  monitoring.reload();
+                  summary.reload();
+                  items.reload();
+                }}
+              />
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
 
       {summary.loading ? <LoadingBlock label="در حال خواندن خلاصه کیفیت…" /> : null}
       {summary.error ? <ErrorState message={summary.error} retry={summary.reload} /> : null}
