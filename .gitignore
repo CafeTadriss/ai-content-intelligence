@@ -29,3 +29,4 @@ frontend/node_modules/
 .idea/
 .vscode/
 pgdata/
+backend/var/
