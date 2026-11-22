@@ -45,6 +45,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             extra={"extra_fields": {"message": "Mock LLM provider is active. Configure LLM_PROVIDER for production."}},
         )
 
+    # Environment-based bootstrap of the first admin account. Idempotent: it
+    # runs only when the env credentials are present, and AuthService.register
+    # rejects duplicates. This closes the "auth on, zero users" chicken-and-egg
+    # for fresh deployments that do not run the auth_cli manually.
+    if settings.auth_enabled and settings.auth_bootstrap_admin_email and settings.auth_bootstrap_admin_password:
+        try:
+            from app.db.session import SessionLocal
+            from app.models.enums import UserRole
+            from app.services.auth import AuthService
+
+            with SessionLocal() as db:
+                service = AuthService(db, settings)
+                email = settings.auth_bootstrap_admin_email.strip().lower()
+                if service.get_by_email(email) is None:
+                    service.register(
+                        email=email,
+                        password=settings.auth_bootstrap_admin_password.get_secret_value(),
+                        role=UserRole.ADMIN.value,
+                        full_name="System Administrator",
+                        actor="startup_bootstrap",
+                    )
+                    logger.info("bootstrap_admin_created", extra={"extra_fields": {"email": email}})
+        except Exception:
+            logger.exception("bootstrap_admin_creation_failed")
+
     # In worker mode the queue is durable: pending runs must survive an API
     # restart, and the worker reclaims abandoned runs by lease. The legacy
     # startup recovery would incorrectly fail every queued job, so it is only
