@@ -191,6 +191,21 @@ class DiscoveryService:
             # partial run. Scoring never overwrites human approval decisions.
             result.topics_scored = self.score_cycle(cycle.id, workflow_id=workflow.id)
 
+            # Topic Intelligence: group related topics into reviewable
+            # opportunities. A clustering failure must not discard discovery,
+            # so it is recorded without failing the whole run.
+            try:
+                from app.services.clustering import TopicClusteringService
+
+                cluster_result = TopicClusteringService(self.db).rebuild(cycle.id, actor="discovery")
+                logger.info(
+                    "topic_clustering_completed",
+                    extra={"cycle_id": str(cycle.id), "extra_fields": cluster_result.as_dict()},
+                )
+            except Exception:
+                self.db.rollback()
+                logger.exception("topic_clustering_failed", extra={"cycle_id": str(cycle.id)})
+
             if result.total_discovered == 0 and any(category.failed_queries for category in result.categories):
                 result.status = DiscoveryCycleStatus.FAILED.value
                 result.error = "No candidates were discovered; all provider queries failed."

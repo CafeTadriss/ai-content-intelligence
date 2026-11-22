@@ -23,6 +23,17 @@ class QualityCheckRead(BaseModel):
     created_at: datetime
 
 
+class ContentPlanRead(BaseModel):
+    """The persisted, inspectable generation plan for a cycle."""
+
+    cycle_id: uuid.UUID
+    total_tasks: int
+    expected_counts: dict[str, int]
+    tasks: list[dict[str, Any]]
+    created_by: str | None = None
+    created_at: datetime | None = None
+
+
 class ContentItemRead(BaseModel):
     id: uuid.UUID
     content_package_id: uuid.UUID
@@ -48,6 +59,10 @@ class ContentItemRead(BaseModel):
     review_note: str | None
     reviewed_at: datetime | None
     error_message: str | None
+    revision_count: int = 0
+    publication_status: str = "unpublished"
+    published_at: datetime | None = None
+    publication_reference: str | None = None
     latest_quality: QualityCheckRead | None
     created_at: datetime
     updated_at: datetime
@@ -103,6 +118,32 @@ class ContentReviewRequest(BaseModel):
     # Required when the duplicate checker finds the same topic with a different
     # angle: the author must state how this piece differs from the old one.
     distinctness_note: str | None = Field(default=None, max_length=2000)
+
+
+class ContentRevisionRequest(BaseModel):
+    reviewer_id: str = Field(min_length=1, max_length=120)
+    feedback: str = Field(min_length=1, max_length=4000)
+
+
+class ContentRevisionRead(BaseModel):
+    id: uuid.UUID
+    version: int
+    title: str | None
+    quality_status: str | None
+    feedback: str | None
+    model: str | None
+    created_at: datetime
+
+
+class ContentRevisionListRead(BaseModel):
+    item_id: uuid.UUID
+    revisions: list[ContentRevisionRead]
+
+
+class PublicationConfirmRequest(BaseModel):
+    reviewer_id: str = Field(min_length=1, max_length=120)
+    reference: str | None = Field(default=None, max_length=500)
+    actor: str | None = Field(default=None, max_length=120)
 
 
 class QualitySummaryRead(BaseModel):

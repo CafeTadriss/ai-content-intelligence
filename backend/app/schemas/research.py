@@ -87,6 +87,11 @@ class ResearchBriefRead(BaseModel):
     course_reference: dict[str, Any] | None
     sources: list[dict[str, Any]]
     structured_data: dict[str, Any]
+    # Validation state surfaced by Phase 1. ``needs_review`` means the brief was
+    # produced but did not meet the independent-source target, so a human must
+    # check it before content generation.
+    validation_status: str = "unvalidated"
+    limitations: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -99,6 +104,8 @@ class ResearchTopicStatusRead(BaseModel):
     brief_version: int | None
     source_count: int
     error_message: str | None
+    validation_status: str = "unvalidated"
+    limitations: list[str] = Field(default_factory=list)
 
 
 class ResearchProgressRead(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
@@ -30,6 +31,8 @@ from app.providers.extraction.trafilatura import TrafilaturaExtractor
 from app.providers.fetch.safe_http import FetchError, SafeWebFetcher
 from app.providers.llm.base import LLMProvider
 from app.providers.llm.client import StructuredLLMClient
+from app.providers.rss.reader import HttpFeedReader
+from app.providers.youtube.data_api import YouTubeDataApiProvider
 from app.repositories.catalog import CourseRepository
 from app.repositories.discovery import (
     DiscoveryCycleRepository,
@@ -37,6 +40,7 @@ from app.repositories.discovery import (
     WorkflowRunRepository,
 )
 from app.repositories.research import ResearchRepository
+from app.repositories.sources import RssFeedRepository
 from app.schemas.research import ResearchBriefDraft
 from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
 from app.services.topic_processing import normalize_text
@@ -77,6 +81,46 @@ _MEDIUM_QUALITY_DOMAINS = (
     "stanford.edu",
     "hbr.org",
     "mckinsey.com",
+)
+
+# Tokens too generic to make an RSS item relevant to a specific topic.
+_RESEARCH_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "about",
+        "into",
+        "your",
+        "how",
+        "what",
+        "why",
+        "does",
+        "ada",
+        # Persian / Arabic common words (already normalized by normalize_text)
+        "این",
+        "که",
+        "را",
+        "با",
+        "برای",
+        "از",
+        "به",
+        "در",
+        "است",
+        "می",
+        "شود",
+        "های",
+        "تا",
+        "هم",
+        "یک",
+        "شده",
+        "کند",
+        "بود",
+    }
 )
 
 
@@ -139,6 +183,8 @@ class ResearchService:
         llm_provider: LLMProvider,
         settings: Settings | None = None,
         sleep_between_queries: bool = True,
+        feed_reader: HttpFeedReader | None = None,
+        youtube_provider=None,  # type: ignore[no-untyped-def]
     ) -> None:
         self.db = db
         self.settings = settings or get_settings()
@@ -147,6 +193,8 @@ class ResearchService:
         self.extractor = extractor or TrafilaturaExtractor()
         self.llm = StructuredLLMClient(llm_provider, max_attempts=2)
         self.sleep_between_queries = sleep_between_queries
+        self.feed_reader = feed_reader or HttpFeedReader(settings=self.settings)
+        self.youtube_provider = youtube_provider
 
         self.topics = TopicRepository(db)
         self.cycles = DiscoveryCycleRepository(db)
@@ -217,6 +265,13 @@ class ResearchService:
         return result
 
     def research_topic(self, topic: Topic, *, workflow: WorkflowRun, force: bool = False) -> ResearchTopicResult:
+        # Defense in depth: Deep Research is only ever allowed for topics a human
+        # explicitly approved, regardless of how this method is reached.
+        if topic.status != TopicStatus.APPROVED.value:
+            raise BusinessRuleError(
+                "Deep Research cannot start for a topic that has not passed human approval.",
+                details={"topic_id": str(topic.id), "status": topic.status},
+            )
         existing = self.research.latest_brief_for_topic(topic.id)
         if existing is not None and not force:
             return ResearchTopicResult(
@@ -258,6 +313,29 @@ class ResearchService:
             draft, response = self._build_brief(topic, evidence, course)
             self._validate_citations(draft, evidence)
 
+            # Source independence is measured by distinct hostname, not by the
+            # number of URLs: several pages on one site are one independent
+            # source for fact-checking purposes.
+            domains = {
+                (urlsplit(item.url).hostname or "").lower()
+                for item in evidence
+                if item.extraction_status == ExtractionStatus.EXTRACTED.value
+            }
+            limitations: list[str] = []
+            if len(domains) < self.settings.research_min_independent_sources:
+                limitations.append(
+                    f"Only {len(domains)} independent source domain(s) were available; "
+                    f"the target is {self.settings.research_min_independent_sources}."
+                )
+            snippet_only = [
+                item for item in evidence if item.extraction_status != ExtractionStatus.EXTRACTED.value
+            ]
+            if snippet_only:
+                limitations.append(
+                    f"{len(snippet_only)} source(s) were search snippets only and were not fully verified."
+                )
+            validation_status = "validated" if not limitations else "needs_review"
+
             version = self.research.max_brief_version(topic.id) + 1
             sources_snapshot = [
                 {
@@ -287,6 +365,8 @@ class ResearchService:
                     content_angle=draft.content_angle,
                     course_reference=course,
                     sources=sources_snapshot,
+                    validation_status=validation_status,
+                    limitations=limitations,
                     structured_data={
                         "suggested_cta": draft.suggested_cta,
                         "evidence_mode": "extracted"
@@ -360,12 +440,16 @@ class ResearchService:
                 version = brief.version
                 source_count = len(brief.sources or [])
                 error = None
+                validation_status = brief.validation_status
+                limitations = list(brief.limitations or [])
             else:
                 run = self.research.latest_run_for_topic(topic.id)
                 status = run.status if run else "pending"
                 version = None
                 source_count = len(run.sources) if run else 0
                 error = run.error_message if run and run.status == ResearchRunStatus.FAILED.value else None
+                validation_status = "unvalidated"
+                limitations = []
 
             key = status if status in {"completed", "partial", "failed"} else "pending"
             counts[key] += 1
@@ -378,6 +462,8 @@ class ResearchService:
                     "brief_version": version,
                     "source_count": source_count,
                     "error_message": error,
+                    "validation_status": validation_status,
+                    "limitations": limitations,
                 }
             )
 
@@ -501,6 +587,16 @@ class ResearchService:
         return evidence, source_rows
 
     def _gather_candidates(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
+        """Collect candidate sources from every configured research tool.
+
+        The order encodes priority: the topic's own discovery sources first,
+        then the category's enabled RSS feeds, then YouTube search (only when
+        an API key is configured), and finally the general web search provider.
+        Every origin is deduplicated by URL and the total is capped by
+        ``research_sources_per_topic`` so one chatty tool cannot starve the
+        others.
+        """
+
         candidates: list[SourceCandidate] = []
         for source in topic.sources:
             candidates.append(
@@ -513,11 +609,28 @@ class ResearchService:
                 )
             )
 
+        candidates.extend(self._candidates_from_rss_feeds(topic, workflow=workflow))
+        candidates.extend(self._candidates_from_youtube(topic))
+        candidates.extend(self._candidates_from_web_search(topic, workflow=workflow))
+
+        deduped: list[SourceCandidate] = []
+        seen: set[str] = set()
+        for candidate in candidates:
+            if not candidate.url.startswith(("http://", "https://")):
+                continue
+            if candidate.url in seen:
+                continue
+            seen.add(candidate.url)
+            deduped.append(candidate)
+        return deduped[: self.settings.research_sources_per_topic]
+
+    def _candidates_from_web_search(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
         keyword = topic.original_keyword.keyword if topic.original_keyword else topic.title
         queries = [topic.title]
         if keyword.casefold() != topic.title.casefold():
             queries.append(keyword)
 
+        candidates: list[SourceCandidate] = []
         for query in queries:
             ensure_not_cancelled(self.db, workflow.id)
             try:
@@ -545,17 +658,137 @@ class ResearchService:
                         metadata={**(item.metadata or {}), "origin": "research_search"},
                     )
                 )
+        return candidates
 
-        deduped: list[SourceCandidate] = []
-        seen: set[str] = set()
-        for candidate in candidates:
-            if not candidate.url.startswith(("http://", "https://")):
+    def _candidates_from_rss_feeds(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
+        """Relevance-filtered candidates from the category's enabled RSS feeds.
+
+        Feed entries are recent articles of the whole category, so every entry
+        is scored against the topic's title/keyword tokens and only entries
+        that actually share a significant token become research candidates.
+        """
+
+        if topic.category_id is None:
+            return []
+        feeds, _total = RssFeedRepository(self.db).list(category_id=topic.category_id, limit=20)
+        enabled = [feed for feed in feeds if feed.enabled]
+        if not enabled:
+            return []
+
+        topic_tokens = self._topic_tokens(topic)
+        cap = self.settings.research_rss_sources_per_topic
+        scored: list[tuple[int, int, SourceCandidate]] = []
+        for feed in enabled[:5]:
+            ensure_not_cancelled(self.db, workflow.id)
+            try:
+                fetched = self.feed_reader.fetch(feed.feed_url, max_items=feed.max_items)
+            except Exception as exc:
+                logger.warning(
+                    "research_rss_fetch_failed",
+                    extra={"extra_fields": {"feed": feed.feed_url[:200], "error": str(exc)[:200]}},
+                )
                 continue
-            if candidate.url in seen:
+            if fetched.error:
+                logger.warning(
+                    "research_rss_fetch_error",
+                    extra={"extra_fields": {"feed": feed.feed_url[:200], "error": fetched.error[:200]}},
+                )
                 continue
-            seen.add(candidate.url)
-            deduped.append(candidate)
-        return deduped[: self.settings.research_sources_per_topic]
+            for item in fetched.items:
+                if not item.link or not item.link.startswith(("http://", "https://")):
+                    continue
+                haystack = f"{item.title or ''} {item.summary or ''}"
+                score = len(topic_tokens & self._text_tokens(haystack))
+                if score <= 0:
+                    continue
+                scored.append(
+                    (
+                        score,
+                        len(scored),  # stable tie-breaker keeps feed order deterministic
+                        SourceCandidate(
+                            url=item.link[:2048],
+                            title=(item.title or "")[:500] or None,
+                            snippet=(item.summary or "")[:1500] or None,
+                            provider="rss",
+                            metadata={
+                                "origin": "research_rss",
+                                "feed_name": feed.source_name,
+                                "feed_url": feed.feed_url[:2048],
+                            },
+                        ),
+                    )
+                )
+        scored.sort(key=lambda pair: (-pair[0], pair[1]))
+        return [candidate for _score, _tie, candidate in scored[:cap]]
+
+    def _candidates_from_youtube(self, topic: Topic) -> list[SourceCandidate]:
+        """YouTube video candidates via the Data API.
+
+        Only runs when ``YOUTUBE_API_KEY`` is configured; failures are isolated
+        and never block the remaining research sources.
+        """
+
+        api_key = self.settings.youtube_api_key
+        if api_key is None or not api_key.get_secret_value().strip():
+            return []
+        query = topic.original_keyword.keyword if topic.original_keyword else topic.title
+        cap = self.settings.research_youtube_sources_per_topic
+        try:
+            provider = self.youtube_provider or YouTubeDataApiProvider(
+                api_key=api_key,
+                base_url=self.settings.youtube_api_base_url,
+                timeout_seconds=self.settings.youtube_timeout_seconds,
+                proxy_url=self.settings.youtube_proxy_url or None,
+            )
+            video_ids = provider.search_video_ids(
+                query,
+                order="relevance",
+                max_results=cap,
+                relevance_language=topic.original_keyword.language if topic.original_keyword else None,
+            )
+            videos = provider.get_videos(video_ids) if video_ids else {}
+        except Exception as exc:
+            logger.warning(
+                "research_youtube_search_failed",
+                extra={"topic_id": str(topic.id), "extra_fields": {"error": str(exc)[:200]}},
+            )
+            return []
+
+        candidates: list[SourceCandidate] = []
+        for video_id in video_ids:
+            video = videos.get(video_id)
+            if video is None:
+                continue
+            candidates.append(
+                SourceCandidate(
+                    url=f"https://www.youtube.com/watch?v={video_id}",
+                    title=(video.title or "")[:500] or None,
+                    snippet=(video.description or "")[:1500] or None,
+                    provider="youtube",
+                    metadata={
+                        "origin": "research_youtube",
+                        "video_id": video_id,
+                        "channel_title": video.channel_title,
+                    },
+                )
+            )
+            if len(candidates) >= cap:
+                break
+        return candidates
+
+    @staticmethod
+    def _topic_tokens(topic: Topic) -> set[str]:
+        keyword = topic.original_keyword.keyword if topic.original_keyword else ""
+        return ResearchService._text_tokens(f"{topic.title} {keyword}")
+
+    @staticmethod
+    def _text_tokens(value: str) -> set[str]:
+        normalized = normalize_text(value or "")
+        return {
+            token
+            for token in re.split(r"\W+", normalized, flags=re.UNICODE)
+            if len(token) >= 3 and token not in _RESEARCH_STOPWORDS
+        }
 
     def _select_evidence(self, evidence: list[SourceEvidence]) -> list[SourceEvidence]:
         extracted = [item for item in evidence if item.extraction_status == ExtractionStatus.EXTRACTED.value]

@@ -154,28 +154,19 @@ class SelectionService:
         )
         selected = {slug: counts.get(slug, 0) for slug in targets}
 
+        # The per-category targets are editorial goals, not hard gates: any
+        # submitted batch size keeps working so lowered writer-config numbers
+        # (e.g. for faster test runs) do not block the pipeline.
         for slug, target in targets.items():
             actual = selected[slug]
             if actual > target:
-                errors.append(f"Category '{slug}' allows at most {target} selections; {actual} are selected.")
-            elif actual < target and selection_type in {
-                SelectionType.REELS.value,
-                SelectionType.LONG_FORM.value,
-            }:
                 warnings.append(
-                    f"Category '{slug}' requires exactly {target} selections; {target - actual} more are needed."
+                    f"Category '{slug}' has {actual} selections; the configured target is {target}."
                 )
-
-        # Submissions must be exact; the same validator is used by submit.
-        if not errors:
-            for slug, target in targets.items():
-                if selected[slug] != target:
-                    errors.append(
-                        f"Category '{slug}' requires exactly {target} selections; {selected[slug]} are selected."
-                    )
-
-        if len(topic_ids) > sum(targets.values()):
-            errors.append(f"A maximum of {sum(targets.values())} topics can be selected for {selection_type}.")
+            elif actual < target:
+                warnings.append(
+                    f"Category '{slug}' has {actual} selection(s) against the configured target of {target}."
+                )
 
         if self._has_started_generation(cycle_id, selection_type):
             warnings.append(

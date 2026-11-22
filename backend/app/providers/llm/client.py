@@ -53,6 +53,19 @@ class StructuredLLMClient:
                 },
             )
             response = self.provider.generate_structured(request)
+            # Provider-agnostic truncation guard. A provider may return a
+            # parseable but incomplete object; it must never be accepted.
+            if (response.finish_reason or "").lower() == "length":
+                raise ProviderError(
+                    f"LLM output for '{prompt_name}' was truncated at the token limit",
+                    code="llm_output_truncated",
+                    details={
+                        "prompt_name": prompt_name,
+                        "max_output_tokens": max_output_tokens,
+                        "provider": response.provider,
+                        "model": response.model,
+                    },
+                )
             try:
                 validated = schema.model_validate(response.content)
                 return validated, response

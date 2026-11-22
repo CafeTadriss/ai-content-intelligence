@@ -80,17 +80,9 @@ class WorkflowService:
             raise NotFoundError("Discovery cycle not found")
 
         approved = self.topics.list_approved(cycle_id)
-        counts = {"ai": 0, "academic": 0}
-        for topic in approved:
-            slug = topic.category.slug if topic.category else ""
-            if slug in counts:
-                counts[slug] += 1
-        required = RuntimeSettingsService(self.db).approval_targets()
-        if counts["ai"] != required["ai"] or counts["academic"] != required["academic"]:
+        if not approved:
             raise BusinessRuleError(
-                f"Research requires exactly {required['ai']} approved AI and "
-                f"{required['academic']} approved Academic topics",
-                details={"approved": counts, "required": required},
+                "No approved topics are available for research. Submit the approvals first."
             )
 
         active = self.workflows.active_for(workflow_type=WorkflowType.RESEARCH.value, cycle_id=cycle_id)
@@ -149,6 +141,10 @@ class WorkflowService:
         )
         if active is not None:
             raise ConflictError("A content generation workflow is already running for this cycle")
+
+        # Persist the plan snapshot the moment generation is requested so the
+        # plan is reviewable (GET /cycles/{id}/plan) before anything is written.
+        planner.persist_plan(cycle_id, tasks, created_by="enqueue")
 
         by_channel: dict[str, int] = {}
         for task in tasks:

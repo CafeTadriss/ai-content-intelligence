@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_editor
 from app.core.errors import NotFoundError
+from app.models.enums import WorkflowType
 from app.models.research import ResearchBrief
 from app.repositories.discovery import TopicRepository
 from app.repositories.research import ResearchRepository
@@ -20,8 +21,9 @@ from app.schemas.research import (
     ResearchSourceRead,
 )
 from app.schemas.workflows import WorkflowRead, WorkflowStartResponse
+from app.services.dispatch import dispatch_workflow
 from app.services.research import ResearchService
-from app.services.workflows import WorkflowService, execute_research_workflow
+from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["research"])
 
@@ -77,6 +79,8 @@ def _brief_read(brief: ResearchBrief) -> ResearchBriefRead:
         course_reference=brief.course_reference,
         sources=brief.sources,
         structured_data=brief.structured_data,
+        validation_status=brief.validation_status,
+        limitations=brief.limitations,
         created_at=brief.created_at,
         updated_at=brief.updated_at,
     )
@@ -92,9 +96,10 @@ def start_research(
     background_tasks: BackgroundTasks,
     service: WorkflowServiceDep,
     force: bool = Query(default=False),
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> WorkflowStartResponse:
     workflow = service.enqueue_research(cycle_id, force=force)
-    background_tasks.add_task(execute_research_workflow, workflow.id)
+    dispatch_workflow(background_tasks, workflow.id, WorkflowType.RESEARCH.value)
     return WorkflowStartResponse(workflow_id=workflow.id, status=workflow.status)
 
 

@@ -13,33 +13,36 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_editor, require_reviewer
 from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.content import ContentItem, ContentPackage, QualityCheck
-from app.models.enums import ContentChannel, ContentItemStatus, ContentReviewDecision
+from app.models.enums import ContentChannel, ContentItemStatus, ContentReviewDecision, WorkflowType
 from app.repositories.content import ContentRepository
 from app.repositories.discovery import DiscoveryCycleRepository
+from app.repositories.intelligence import ContentPlanRepository
 from app.schemas.content import (
     ChannelProgressRead,
     ContentEditRequest,
     ContentItemPage,
     ContentItemRead,
     ContentPackageRead,
+    ContentPlanRead,
     ContentProgressRead,
     ContentReviewRequest,
+    ContentRevisionListRead,
+    ContentRevisionRead,
+    ContentRevisionRequest,
     DashboardRead,
+    PublicationConfirmRequest,
     QualityCheckRead,
     QualitySummaryRead,
 )
 from app.schemas.workflows import WorkflowRead, WorkflowStartResponse
 from app.services.content import ContentGenerationService, refresh_package_statuses
 from app.services.dashboard import DashboardService
+from app.services.dispatch import dispatch_workflow
 from app.services.quality import QualityControlService
-from app.services.workflows import (
-    WorkflowService,
-    execute_content_generation_workflow,
-    execute_quality_check_workflow,
-)
+from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["content"])
 
@@ -118,6 +121,10 @@ def _item_read(item: ContentItem) -> ContentItemRead:
         review_note=item.review_note,
         reviewed_at=item.reviewed_at,
         error_message=item.error_message,
+        revision_count=item.revision_count or 0,
+        publication_status=item.publication_status or "unpublished",
+        published_at=item.published_at,
+        publication_reference=item.publication_reference,
         latest_quality=_quality_read(latest) if latest else None,
         created_at=item.created_at,
         updated_at=item.updated_at,
@@ -142,6 +149,41 @@ def _package_read(package: ContentPackage) -> ContentPackageRead:
     )
 
 
+@router.get("/cycles/{cycle_id}/plan", response_model=ContentPlanRead)
+def get_cycle_plan(cycle_id: uuid.UUID, db: Annotated[Session, Depends(get_db)]) -> ContentPlanRead:
+    """Return the persisted generation plan, building it on first request.
+
+    Building the plan only reads persisted approval/selection/brief state; no
+    LLM call is involved, so the mock provider is safe here.
+    """
+
+    from app.providers.llm.mock import MockLLMProvider
+    from app.services.content import ContentGenerationService
+
+    plan = ContentPlanRepository(db).get_for_cycle(cycle_id)
+    if plan is None:
+        planner = ContentGenerationService(db, llm_provider=MockLLMProvider())
+        tasks = planner.build_plan(cycle_id)
+        snapshot = planner.persist_plan(cycle_id, tasks, created_by="preview")
+        db.commit()
+        return ContentPlanRead(
+            cycle_id=cycle_id,
+            total_tasks=snapshot["total_tasks"],
+            expected_counts=snapshot["expected_counts"],
+            tasks=snapshot["tasks"],
+            created_by="preview",
+            created_at=None,
+        )
+    return ContentPlanRead(
+        cycle_id=cycle_id,
+        total_tasks=plan.plan.get("total_tasks", len(plan.plan.get("tasks", []))),
+        expected_counts=plan.plan.get("expected_counts", {}),
+        tasks=plan.plan.get("tasks", []),
+        created_by=plan.created_by,
+        created_at=plan.created_at,
+    )
+
+
 @router.post(
     "/cycles/{cycle_id}/content/start",
     response_model=WorkflowStartResponse,
@@ -152,9 +194,10 @@ def start_content_generation(
     background_tasks: BackgroundTasks,
     service: WorkflowServiceDep,
     force: bool = Query(default=False),
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> WorkflowStartResponse:
     workflow = service.enqueue_content_generation(cycle_id, force=force)
-    background_tasks.add_task(execute_content_generation_workflow, workflow.id)
+    dispatch_workflow(background_tasks, workflow.id, WorkflowType.CONTENT_GENERATION.value)
     return WorkflowStartResponse(workflow_id=workflow.id, status=workflow.status)
 
 
@@ -240,6 +283,7 @@ def edit_content_item(
     item_id: uuid.UUID,
     payload: ContentEditRequest,
     repo: ContentRepoDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ContentItemRead:
     item = repo.get_item(item_id)
     if item is None:
@@ -262,11 +306,62 @@ def edit_content_item(
     return _item_read(item)  # type: ignore[arg-type]
 
 
+@router.post("/content/items/{item_id}/revisions", response_model=ContentItemRead, status_code=202)
+def request_content_revision(
+    item_id: uuid.UUID,
+    payload: ContentRevisionRequest,
+    db: Annotated[Session, Depends(get_db)],
+    _guard: Annotated[None, Depends(require_reviewer)] = None,
+) -> ContentItemRead:
+    """Snapshot the current version and regenerate once with the feedback.
+
+    Bounded by ``CONTENT_MAX_REVISIONS``; after the bound, manual editing is
+    the only path forward.
+    """
+
+    from app.services.revision import RevisionService
+
+    item = RevisionService(db).request_revision(
+        item_id,
+        feedback=payload.feedback,
+        actor=payload.reviewer_id,
+    )
+    return _item_read(item)
+
+
+@router.get("/content/items/{item_id}/revisions", response_model=ContentRevisionListRead)
+def list_content_revisions(
+    item_id: uuid.UUID,
+    repo: ContentRepoDep,
+) -> ContentRevisionListRead:
+    from app.services.revision import RevisionService
+
+    if repo.get_item(item_id) is None:
+        raise NotFoundError("Content item not found")
+    revisions = RevisionService(repo.db).list_revisions(item_id)
+    return ContentRevisionListRead(
+        item_id=item_id,
+        revisions=[
+            ContentRevisionRead(
+                id=revision.id,
+                version=revision.version,
+                title=revision.title,
+                quality_status=revision.quality_status,
+                feedback=revision.feedback,
+                model=revision.model,
+                created_at=revision.created_at,
+            )
+            for revision in revisions
+        ],
+    )
+
+
 @router.post("/content/items/{item_id}/review", response_model=ContentItemRead)
 def review_content_item(
     item_id: uuid.UUID,
     payload: ContentReviewRequest,
     repo: ContentRepoDep,
+    _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ContentItemRead:
     item = repo.get_item(item_id)
     if item is None:
@@ -291,6 +386,10 @@ def review_content_item(
 
         PublishingService(repo.db).publish(item, distinctness_note=payload.distinctness_note)
         item.status = ContentItemStatus.APPROVED.value
+        # Approval only makes the item export-ready; external publication is a
+        # separate, explicit human confirmation (POST /content/items/{id}/publish).
+        if (item.publication_status or "unpublished") == "unpublished":
+            item.publication_status = "export_ready"
     elif payload.decision == ContentReviewDecision.REJECTED:
         item.status = ContentItemStatus.REJECTED.value
     else:
@@ -300,6 +399,48 @@ def review_content_item(
     item.reviewed_at = datetime.now(UTC)
     repo.db.commit()
     refresh_package_statuses(repo.db, item.discovery_cycle_id)
+    repo.db.commit()
+    item = repo.get_item(item_id)
+    return _item_read(item)  # type: ignore[arg-type]
+
+
+@router.post("/content/items/{item_id}/publish", response_model=ContentItemRead)
+def confirm_publication(
+    item_id: uuid.UUID,
+    payload: PublicationConfirmRequest,
+    repo: ContentRepoDep,
+    _guard: Annotated[None, Depends(require_reviewer)] = None,
+) -> ContentItemRead:
+    """Explicit external-publication confirmation.
+
+    Approval alone never marks content published: this endpoint is the only
+    place ``publication_status`` becomes ``published``. Re-confirming the same
+    item is idempotent.
+    """
+
+    from app.repositories.intelligence import AuditRepository
+
+    item = repo.get_item(item_id)
+    if item is None:
+        raise NotFoundError("Content item not found")
+    if item.status != ContentItemStatus.APPROVED.value:
+        raise BusinessRuleError(
+            "Only approved content can be confirmed as published.",
+            details={"status": item.status},
+        )
+    if item.publication_status == "published" and item.publication_reference == payload.reference:
+        return _item_read(item)
+
+    item.publication_status = "published"
+    item.published_at = datetime.now(UTC)
+    item.publication_reference = (payload.reference or f"manual:{item.id}")[:500]
+    AuditRepository(repo.db).add(
+        event_type="publication_confirmed",
+        entity_type="content_item",
+        entity_id=item.id,
+        actor=payload.actor or payload.reviewer_id,
+        details={"reference": item.publication_reference},
+    )
     repo.db.commit()
     item = repo.get_item(item_id)
     return _item_read(item)  # type: ignore[arg-type]
@@ -327,9 +468,10 @@ def start_quality_check(
     background_tasks: BackgroundTasks,
     service: WorkflowServiceDep,
     force: bool = Query(default=False),
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> WorkflowStartResponse:
     workflow = service.enqueue_quality_check(cycle_id, force=force)
-    background_tasks.add_task(execute_quality_check_workflow, workflow.id)
+    dispatch_workflow(background_tasks, workflow.id, WorkflowType.QUALITY_CHECK.value)
     return WorkflowStartResponse(workflow_id=workflow.id, status=workflow.status)
 
 

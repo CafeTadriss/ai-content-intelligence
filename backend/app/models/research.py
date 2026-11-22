@@ -89,6 +89,10 @@ class ResearchBrief(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     course_reference: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     sources: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     structured_data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Phase 1: a brief that cannot reach the configured independent-source
+    # target is persisted as needs_review instead of being silently accepted.
+    validation_status: Mapped[str] = mapped_column(String(32), default="unvalidated", nullable=False)
+    limitations: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
 
     topic: Mapped[Topic] = relationship()
     research_run: Mapped[ResearchRun] = relationship()

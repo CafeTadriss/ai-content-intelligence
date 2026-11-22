@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_reviewer
 from app.core.errors import BusinessRuleError, ConflictError
+from app.models.enums import WorkflowType
 from app.schemas.approvals import (
     ApprovalStatusRead,
     ApprovalSubmitRead,
@@ -17,7 +18,8 @@ from app.schemas.approvals import (
     ApprovalValidationRead,
 )
 from app.services.approvals import ApprovalService
-from app.services.workflows import WorkflowService, execute_research_workflow
+from app.services.dispatch import dispatch_workflow
+from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["approvals"])
 
@@ -55,6 +57,7 @@ def submit_approvals(
     service: ServiceDep,
     workflows: WorkflowServiceDep,
     background_tasks: BackgroundTasks,
+    _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ApprovalSubmitRead:
     status = service.submit(cycle_id, payload)
     research_workflow_id: uuid.UUID | None = None
@@ -68,7 +71,7 @@ def submit_approvals(
         except (BusinessRuleError, ConflictError):
             research = None
         if research is not None:
-            background_tasks.add_task(execute_research_workflow, research.id)
+            dispatch_workflow(background_tasks, research.id, WorkflowType.RESEARCH.value)
             research_workflow_id = research.id
             advanced = True
     return ApprovalSubmitRead(

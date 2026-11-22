@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Badge, Card, ErrorState, Field, InlineAlert, KeyValue, LoadingBlock, PageHeader, SectionCard } from "@/components/ui";
+import { VisualPanel } from "@/components/visual-panel";
 import { apiGet, apiPatch, apiPost, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, DECISION_LABELS, faDate, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { ContentItem, QualityCheck } from "@/lib/types";
@@ -218,6 +219,8 @@ export default function ContentEditorPage() {
               <pre className="json-block">{JSON.stringify(data.structured_output, null, 2)}</pre>
             </details>
           </SectionCard>
+
+          <VisualPanel itemId={itemId} />
         </aside>
       </div>
     </>

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.discovery import DiscoveryCycle, Topic, TopicSource
@@ -222,3 +223,129 @@ class WorkflowRunRepository:
         self.db.add(workflow)
         self.db.flush()
         return workflow
+
+    # ------------------------------------------------------------------ worker
+
+    def claim_next(self, *, worker_id: str) -> WorkflowRun | None:
+        """Atomically claim the oldest pending run.
+
+        ``FOR UPDATE SKIP LOCKED`` lets several workers poll the same table
+        without ever handing the same row to two of them. The lock is released
+        by the commit below, so the actual executor never holds a row lock for
+        the duration of the job.
+        """
+
+        row = self.db.execute(
+            text(
+                "SELECT id FROM workflow_runs "
+                "WHERE status = :pending "
+                "ORDER BY created_at "
+                "FOR UPDATE SKIP LOCKED "
+                "LIMIT 1"
+            ),
+            {"pending": WorkflowStatus.PENDING.value},
+        ).first()
+        if row is None:
+            self.db.rollback()
+            return None
+
+        workflow = self.db.get(WorkflowRun, row[0])
+        if workflow is None:
+            self.db.rollback()
+            return None
+
+        now = datetime.now(UTC)
+        workflow.status = WorkflowStatus.RUNNING.value
+        workflow.claimed_by = worker_id
+        workflow.claimed_at = now
+        workflow.heartbeat_at = now
+        workflow.started_at = workflow.started_at or now
+        workflow.attempts = (workflow.attempts or 0) + 1
+        self.db.commit()
+        return workflow
+
+    def heartbeat(self, workflow_id: uuid.UUID, *, worker_id: str) -> bool:
+        """Refresh the lease for a run this worker still owns."""
+
+        result = self.db.execute(
+            update(WorkflowRun)
+            .where(
+                WorkflowRun.id == workflow_id,
+                WorkflowRun.status == WorkflowStatus.RUNNING.value,
+                WorkflowRun.claimed_by == worker_id,
+            )
+            .values(heartbeat_at=datetime.now(UTC))
+        )
+        self.db.commit()
+        return bool(result.rowcount)
+
+    def release(self, workflow_id: uuid.UUID, *, worker_id: str, reason: str) -> None:
+        """Return a claimed run to the queue after a graceful worker stop."""
+
+        workflow = self.db.get(WorkflowRun, workflow_id)
+        if workflow is None:
+            return
+        if workflow.status == WorkflowStatus.RUNNING.value and workflow.claimed_by == worker_id:
+            workflow.status = WorkflowStatus.PENDING.value
+            workflow.claimed_by = None
+            workflow.claimed_at = None
+            workflow.heartbeat_at = None
+            workflow.extra_metadata = {
+                **(workflow.extra_metadata or {}),
+                "worker_released": reason,
+            }
+        self.db.commit()
+
+    def recover_stale(self, *, lease_seconds: int, max_attempts: int) -> dict[str, int]:
+        """Requeue (or fail) runs abandoned by a dead worker.
+
+        A run is abandoned when its ``heartbeat_at`` is older than the lease.
+        Requeueing is bounded by ``max_attempts`` so a job that crashes the
+        worker on every attempt eventually surfaces as failed instead of
+        looping forever.
+        """
+
+        cutoff = datetime.now(UTC) - timedelta(seconds=lease_seconds)
+        stale = list(
+            self.db.scalars(
+                select(WorkflowRun).where(
+                    WorkflowRun.status == WorkflowStatus.RUNNING.value,
+                    WorkflowRun.claimed_by.is_not(None),
+                    or_(WorkflowRun.heartbeat_at.is_(None), WorkflowRun.heartbeat_at < cutoff),
+                )
+            )
+        )
+        requeued = 0
+        failed = 0
+        for workflow in stale:
+            if (workflow.attempts or 0) < max_attempts:
+                workflow.status = WorkflowStatus.PENDING.value
+                workflow.claimed_by = None
+                workflow.claimed_at = None
+                workflow.heartbeat_at = None
+                workflow.error_message = "Worker lease expired; the run was requeued."
+                requeued += 1
+            else:
+                workflow.status = WorkflowStatus.FAILED.value
+                workflow.completed_at = datetime.now(UTC)
+                workflow.error_message = (
+                    f"Worker lease expired after {workflow.attempts} attempt(s); giving up."
+                )
+                failed += 1
+        if requeued or failed:
+            self.db.commit()
+        return {"requeued": requeued, "failed": failed}
+
+    def queue_stats(self) -> dict[str, int]:
+        rows = self.db.execute(
+            select(WorkflowRun.status, func.count(WorkflowRun.id)).group_by(WorkflowRun.status)
+        ).all()
+        stats = {status: int(count) for status, count in rows}
+        return {
+            "pending": stats.get(WorkflowStatus.PENDING.value, 0),
+            "running": stats.get(WorkflowStatus.RUNNING.value, 0),
+            "failed": stats.get(WorkflowStatus.FAILED.value, 0),
+            "completed": stats.get(WorkflowStatus.COMPLETED.value, 0),
+            "partial": stats.get(WorkflowStatus.PARTIAL.value, 0),
+            "cancelled": stats.get(WorkflowStatus.CANCELLED.value, 0),
+        }

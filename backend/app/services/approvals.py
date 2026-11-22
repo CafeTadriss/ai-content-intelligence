@@ -16,6 +16,7 @@ from app.models.editorial import TopicApproval
 from app.models.enums import ApprovalDecision, TopicStatus
 from app.repositories.discovery import DiscoveryCycleRepository, TopicRepository
 from app.repositories.editorial import ContentSelectionRepository, TopicApprovalRepository
+from app.repositories.intelligence import AuditRepository
 from app.schemas.approvals import (
     ApprovalDecisionInput,
     ApprovalRead,
@@ -31,6 +32,7 @@ _DECISION_TO_TOPIC_STATUS = {
     ApprovalDecision.APPROVED: TopicStatus.APPROVED,
     ApprovalDecision.REJECTED: TopicStatus.REJECTED,
     ApprovalDecision.NEEDS_REVIEW: TopicStatus.NEEDS_REVIEW,
+    ApprovalDecision.DEFERRED: TopicStatus.DEFERRED,
 }
 
 
@@ -65,6 +67,7 @@ class ApprovalService:
         self.approvals = TopicApprovalRepository(db)
         self.selections = ContentSelectionRepository(db)
         self.runtime = RuntimeSettingsService(db)
+        self.audit = AuditRepository(db)
 
     def _required(self) -> dict[str, int]:
         """Approval targets, adjustable from the writer-config screen."""
@@ -114,10 +117,12 @@ class ApprovalService:
                 continue
 
         approved = self._count_by_category(cycle_topics, effective, ApprovalDecision.APPROVED, required)
-        for slug, target in required.items():
-            actual = approved.get(slug, 0)
-            if actual != target:
-                errors.append(f"Category '{slug}' requires exactly {target} approved topics; {actual} are approved.")
+        # The per-category targets are editorial goals, not hard gates: the
+        # batch stays reviewable at any size so lowered writer-config numbers
+        # (e.g. for faster test runs) do not block the pipeline. Structural
+        # problems below still fail validation.
+        if not approved or sum(approved.values()) == 0:
+            errors.append("At least one topic must be approved before the batch can be submitted.")
 
         # Approved topics must have been scored and be eligible for approval.
         for topic_id, decision in incoming.items():
@@ -153,9 +158,14 @@ class ApprovalService:
         for slug, target in required.items():
             category_approved = approved.get(slug, 0)
             if category_approved > target:
-                warnings.append(f"Category '{slug}' has {category_approved} approvals; only {target} are allowed.")
+                warnings.append(
+                    f"Category '{slug}' has {category_approved} approved topics; the configured target is {target}."
+                )
             elif category_approved < target:
-                warnings.append(f"Category '{slug}' is short by {target - category_approved} approved topic(s).")
+                warnings.append(
+                    f"Category '{slug}' is short by {target - category_approved} approved topic(s) "
+                    f"against the target of {target}."
+                )
 
         return ApprovalValidation(
             valid=not errors,
@@ -196,6 +206,17 @@ class ApprovalService:
                 approval.review_note = decision.review_note
                 approval.reviewed_at = datetime.now(UTC)
             topic.status = _DECISION_TO_TOPIC_STATUS[decision.decision].value
+            self.audit.add(
+                event_type=f"topic_{decision.decision.value}",
+                entity_type="topic",
+                entity_id=topic.id,
+                actor=payload.reviewer_id,
+                details={
+                    "cycle_id": str(cycle_id),
+                    "decision": decision.decision.value,
+                    "review_note": decision.review_note,
+                },
+            )
 
         self.db.commit()
         return self.status(cycle_id)
@@ -214,6 +235,7 @@ class ApprovalService:
             "approved": Counter(),
             "rejected": Counter(),
             "needs_review": Counter(),
+            "deferred": Counter(),
             "pending": Counter(),
         }
         reads: list[ApprovalRead] = []
@@ -244,6 +266,7 @@ class ApprovalService:
             approved=approved,
             rejected={slug: counts["rejected"].get(slug, 0) for slug in required},
             needs_review={slug: counts["needs_review"].get(slug, 0) for slug in required},
+            deferred={slug: counts["deferred"].get(slug, 0) for slug in required},
             pending={slug: counts["pending"].get(slug, 0) for slug in required},
             total_approved=sum(approved.values()),
             is_complete=complete,

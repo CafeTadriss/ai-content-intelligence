@@ -25,3 +25,15 @@ class WorkflowRead(ORMModel):
 class WorkflowStartResponse(ORMModel):
     workflow_id: uuid.UUID | None = None
     status: str
+
+
+class WorkflowQueueRead(ORMModel):
+    execution_mode: str
+    embedded_worker: bool
+    pending: int
+    running: int
+    failed: int
+    completed: int
+    partial: int
+    cancelled: int
+    stale_after_seconds: int

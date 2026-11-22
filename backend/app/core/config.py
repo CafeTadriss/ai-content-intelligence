@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     storage_backend: Literal["local"] = "local"
     storage_root: str = "var/storage"
 
+    # Visual production
+    # Manual uploads are first-class; these limits bound what can be stored.
+    image_upload_max_bytes: int = 10_485_760  # 10 MiB
+    image_allowed_upload_types: str = "image/png,image/jpeg,image/webp"
+    image_http_timeout_seconds: float = 120.0
+
     # Vector duplicate detection (pgvector)
     embedding_provider: Literal["auto", "local", "openai"] = "auto"
     embedding_model: str = "text-embedding-3-small"
@@ -99,10 +105,19 @@ class Settings(BaseSettings):
     vector_loader_file: str = "data/ai.json"
 
     # Research + safe fetching
+    #
+    # Candidate gathering priority: the topic's own discovery sources, then the
+    # category's RSS feeds (up to ``research_rss_sources_per_topic``), then
+    # YouTube search (up to ``research_youtube_sources_per_topic``, only with
+    # an API key), then the general web search. ``research_sources_per_topic``
+    # caps the total so downstream fetch/extraction cost stays bounded.
     research_sources_per_topic: int = 5
+    research_rss_sources_per_topic: int = 3
+    research_youtube_sources_per_topic: int = 3
     research_max_source_chars: int = 15_000
     research_search_results_per_query: int = 5
     research_min_extracted_sources: int = 1
+    research_min_independent_sources: int = 3
     research_require_extracted_source: bool = False
     research_prompt_max_chars: int = 24_000
     fetch_timeout_seconds: float = 15.0
@@ -124,6 +139,17 @@ class Settings(BaseSettings):
     llm_estimated_cost_per_1k_input: float = 0.0
     llm_estimated_cost_per_1k_output: float = 0.0
 
+    # Image generation (visual pipeline).
+    #
+    # The active provider is normally a row in ``image_provider_configs`` where
+    # the API key is referenced by *environment variable name*. When no row is
+    # active, the pipeline falls back to these environment values so images
+    # can be generated without touching the database. The key is resolved only
+    # at call time and is never stored in the database or echoed in responses.
+    image_provider_base_url: str = "https://api.openai.com/v1"
+    image_api_key: SecretStr | None = None
+    image_model_name: str = "gpt-image-1"
+
     # Topic scoring weights (normalized by the scoring service)
     scoring_weight_trend: float = 0.20
     scoring_weight_relevance: float = 0.30
@@ -131,8 +157,44 @@ class Settings(BaseSettings):
     scoring_weight_audience: float = 0.15
     scoring_weight_course: float = 0.15
 
+    # Durable workflow execution.
+    #
+    # ``background`` keeps the zero-infrastructure default for development and
+    # single-process deployments: the HTTP request schedules the run via
+    # FastAPI BackgroundTasks. ``worker`` only enqueues the run and leaves it
+    # for ``app.worker.WorkflowWorker``, which claims pending runs with
+    # ``FOR UPDATE SKIP LOCKED``. Production should use ``worker`` so an API
+    # restart cannot drop an accepted job.
+    workflow_execution_mode: Literal["background", "worker"] = "background"
+    # Start the worker inside the API process (single-container deployment).
+    # Off by default: run ``python -m app.worker`` as a separate process.
+    workflow_worker_embedded: bool = False
+    workflow_worker_poll_seconds: float = 2.0
+    workflow_worker_heartbeat_seconds: int = 30
+    # A run whose heartbeat is older than this lease is considered abandoned.
+    workflow_worker_lease_seconds: int = 300
+    workflow_worker_max_attempts: int = 3
+
+    # Authentication & RBAC.
+    #
+    # Disabled by default so development and the test suite keep working
+    # without user setup. Production MUST set AUTH_ENABLED=true together with
+    # AUTH_SECRET_KEY; the validator below refuses to start production with
+    # auth disabled. There is no default admin password: bootstrap the first
+    # admin with AUTH_BOOTSTRAP_ADMIN_EMAIL/AUTH_BOOTSTRAP_ADMIN_PASSWORD env
+    # vars or the ``python -m app.auth_cli bootstrap`` command.
+    auth_enabled: bool = False
+    auth_secret_key: SecretStr | None = None
+    auth_token_ttl_seconds: int = 86_400
+    auth_pbkdf2_iterations: int = 200_000
+    auth_bootstrap_admin_email: str | None = None
+    auth_bootstrap_admin_password: SecretStr | None = None
+    auth_min_password_length: int = 10
+
     # Content generation
     writer_max_attempts: int = 2
+    # Bounded automatic revision loop per content item (0 disables revisions).
+    content_max_revisions: int = 2
     telegram_ai_signature: str = "کانال هوش‌مصنوعی کافه‌تدریس: @Cafetadrispro"
     telegram_academic_signature: str = "@konkoorMBA | دپارتمان MBA"
     telegram_academic_series: str = "چراغ مطالعه"
@@ -170,6 +232,14 @@ class Settings(BaseSettings):
         if self.llm_provider == "openai_compatible" and not self.llm_api_key and self.environment == "production":
             # Fail fast in production; development can still boot to surface the error clearly.
             raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai_compatible")
+        if self.environment == "production":
+            # There are no insecure default credentials: auth must be explicit.
+            if not self.auth_enabled:
+                raise ValueError("AUTH_ENABLED=true is required in production")
+            if not self.auth_secret_key:
+                raise ValueError("AUTH_SECRET_KEY is required in production when auth is enabled")
+        if self.auth_enabled and not self.auth_secret_key and self.environment != "test":
+            raise ValueError("AUTH_SECRET_KEY is required when AUTH_ENABLED=true")
         return self
 
     @property
@@ -192,6 +262,14 @@ class Settings(BaseSettings):
             if value.isdigit():
                 ports.add(int(value))
         return ports or {80, 443}
+
+    @property
+    def allowed_upload_image_types(self) -> set[str]:
+        return {
+            content_type.strip().lower()
+            for content_type in self.image_allowed_upload_types.split(",")
+            if content_type.strip()
+        }
 
     @property
     def scoring_weights(self) -> dict[str, float]:

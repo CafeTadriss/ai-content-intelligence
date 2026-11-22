@@ -101,6 +101,14 @@ class ContentItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
 
+    # Durability/observability and the publishing boundary. ``published`` is
+    # only ever set after an external confirmation or an explicit human export
+    # acknowledgement; approval alone never marks content published.
+    revision_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    publication_status: Mapped[str] = mapped_column(String(32), default="unpublished", nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    publication_reference: Mapped[str | None] = mapped_column(String(500))
+
     content_package: Mapped[ContentPackage] = relationship(back_populates="items")
     research_brief: Mapped[ResearchBrief | None] = relationship()
     topic: Mapped[Topic] = relationship()

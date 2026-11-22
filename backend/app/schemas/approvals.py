@@ -46,6 +46,7 @@ class ApprovalStatusRead(BaseModel):
     approved: dict[str, int]
     rejected: dict[str, int]
     needs_review: dict[str, int]
+    deferred: dict[str, int] = Field(default_factory=dict)
     pending: dict[str, int]
     total_approved: int
     is_complete: bool

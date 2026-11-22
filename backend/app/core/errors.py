@@ -46,6 +46,16 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class AuthenticationError(AppError):
+    status_code = 401
+    code = "unauthenticated"
+
+
+class PermissionDeniedError(AppError):
+    status_code = 403
+    code = "forbidden"
+
+
 class BusinessRuleError(AppError):
     """A request is well-formed but violates a domain invariant."""
 

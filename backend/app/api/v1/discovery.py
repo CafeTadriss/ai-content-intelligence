@@ -8,9 +8,10 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_editor
 from app.core.errors import NotFoundError
 from app.models.discovery import DiscoveryCycle
+from app.models.enums import WorkflowType
 from app.repositories.discovery import DiscoveryCycleRepository, TopicRepository
 from app.schemas.common import Page
 from app.schemas.discovery import (
@@ -21,7 +22,8 @@ from app.schemas.discovery import (
 )
 from app.schemas.workflows import WorkflowStartResponse
 from app.services.discovery import DiscoveryService
-from app.services.workflows import WorkflowService, execute_discovery_workflow
+from app.services.dispatch import dispatch_workflow
+from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["discovery"])
 
@@ -105,9 +107,10 @@ def start_discovery(
     cycle_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     service: WorkflowServiceDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> WorkflowStartResponse:
     workflow = service.enqueue_discovery(cycle_id)
-    background_tasks.add_task(execute_discovery_workflow, workflow.id)
+    dispatch_workflow(background_tasks, workflow.id, WorkflowType.DISCOVERY.value)
     return WorkflowStartResponse(workflow_id=workflow.id, status=workflow.status)
 
 

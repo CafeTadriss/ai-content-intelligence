@@ -120,14 +120,22 @@ class OpenAICompatibleLLMProvider:
                 data = response.json()
                 choice = data["choices"][0]
                 content_text = choice["message"]["content"]
-                if choice.get("finish_reason") == "length":
+                finish_reason = choice.get("finish_reason")
+                if finish_reason == "length":
+                    # Truncated JSON cannot be trusted or repaired by a retry
+                    # with the same ceiling, so fail fast with a precise code.
                     raise ProviderError(
                         "LLM output was truncated because max_tokens was reached",
+                        code="llm_output_truncated",
                         details={
                             "model": data.get("model") or self.model,
                             "max_tokens": request.max_output_tokens,
+                            "finish_reason": finish_reason,
                         },
                     )
+                # A truncated payload is still parsed so the caller can inspect
+                # it, but ``finish_reason`` lets the structured client reject it
+                # with a precise, provider-independent error.
                 content = json.loads(_strip_code_fences(content_text))
                 if not isinstance(content, dict):
                     raise ValueError("LLM output is not a JSON object")
@@ -159,6 +167,7 @@ class OpenAICompatibleLLMProvider:
                 output_tokens=output_tokens,
                 request_duration_ms=duration_ms,
                 estimated_cost_usd=estimated_cost,
+                finish_reason=finish_reason,
             )
 
         raise ProviderError(

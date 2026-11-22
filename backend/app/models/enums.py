@@ -26,12 +26,14 @@ class TopicStatus(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     NEEDS_REVIEW = "needs_review"
+    DEFERRED = "deferred"
 
 
 class ApprovalDecision(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     NEEDS_REVIEW = "needs_review"
+    DEFERRED = "deferred"
 
 
 class SelectionType(str, Enum):
@@ -155,3 +157,38 @@ class SourceDiscoveryRunStatus(str, Enum):
     COMPLETED = "completed"
     PARTIAL = "partial"
     FAILED = "failed"
+
+
+class ClusterStatus(str, Enum):
+    ACTIVE = "active"
+    MERGED = "merged"
+    ARCHIVED = "archived"
+
+
+class VisualBriefStatus(str, Enum):
+    DRAFT = "draft"
+    PROMPT_READY = "prompt_ready"
+    PROMPT_APPROVED = "prompt_approved"
+    GENERATED = "generated"
+    UPLOADED = "uploaded"
+    SELECTED = "selected"
+    REJECTED = "rejected"
+
+
+class ImageAssetSource(str, Enum):
+    GENERATED = "generated"
+    MANUAL_UPLOAD = "manual_upload"
+
+
+class PublicationStatus(str, Enum):
+    UNPUBLISHED = "unpublished"
+    EXPORT_READY = "export_ready"
+    PUBLISHED = "published"
+    PUBLISH_FAILED = "publish_failed"
+
+
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    EDITOR = "editor"
+    REVIEWER = "reviewer"
+    VIEWER = "viewer"

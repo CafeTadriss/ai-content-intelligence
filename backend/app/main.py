@@ -45,16 +45,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             extra={"extra_fields": {"message": "Mock LLM provider is active. Configure LLM_PROVIDER for production."}},
         )
 
-    try:
-        from app.db.session import SessionLocal
-        from app.services.recovery import recover_interrupted_state
+    # In worker mode the queue is durable: pending runs must survive an API
+    # restart, and the worker reclaims abandoned runs by lease. The legacy
+    # startup recovery would incorrectly fail every queued job, so it is only
+    # used for the in-process background mode.
+    if settings.workflow_execution_mode == "background":
+        try:
+            from app.db.session import SessionLocal
+            from app.services.recovery import recover_interrupted_state
 
-        with SessionLocal() as db:
-            recovered = recover_interrupted_state(db)
-        if any(recovered.values()):
-            logger.warning("interrupted_state_recovered", extra={"extra_fields": recovered})
-    except Exception:
-        logger.exception("interrupted_state_recovery_failed")
+            with SessionLocal() as db:
+                recovered = recover_interrupted_state(db)
+            if any(recovered.values()):
+                logger.warning("interrupted_state_recovered", extra={"extra_fields": recovered})
+        except Exception:
+            logger.exception("interrupted_state_recovery_failed")
+
+    worker = None
+    if settings.workflow_execution_mode == "worker" and settings.workflow_worker_embedded:
+        try:
+            from app.worker import WorkflowWorker
+
+            worker = WorkflowWorker(settings)
+            worker.start()
+            logger.info("workflow_worker_embedded_started", extra={"extra_fields": {"worker_id": worker.worker_id}})
+        except Exception:
+            logger.exception("workflow_worker_embedded_start_failed")
+            worker = None
 
     scheduler = None
     if settings.discovery_scheduler_enabled:
@@ -77,6 +94,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if scheduler is not None:
             scheduler.stop()
+        if worker is not None:
+            worker.stop()
         engine.dispose()
         logger.info("application_shutdown")
 

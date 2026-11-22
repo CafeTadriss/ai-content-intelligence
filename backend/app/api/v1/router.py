@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     approvals,
+    auth,
     categories,
     content,
     courses,
@@ -12,10 +13,12 @@ from app.api.v1 import (
     inputs,
     keywords,
     monitoring,
+    opportunities,
     research,
     selections,
     source_discovery,
     tools,
+    visual,
     workflows,
     writer_config,
 )
@@ -32,6 +35,9 @@ api_router.include_router(workflows.router)
 api_router.include_router(inputs.router)
 api_router.include_router(source_discovery.router)
 api_router.include_router(approvals.router)
+api_router.include_router(opportunities.router)
+api_router.include_router(visual.router)
+api_router.include_router(auth.router)
 api_router.include_router(selections.router)
 api_router.include_router(research.router)
 api_router.include_router(content.router)

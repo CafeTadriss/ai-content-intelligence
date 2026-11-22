@@ -84,6 +84,10 @@ class Topic(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     long_form_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default=TopicStatus.DISCOVERED.value, nullable=False)
+    # Set by the topic clustering engine; nullable until clustering runs.
+    cluster_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("topic_clusters.id", ondelete="SET NULL"), index=True
+    )
 
     discovery_cycle: Mapped[DiscoveryCycle] = relationship(back_populates="topics")
     category: Mapped[Category] = relationship()

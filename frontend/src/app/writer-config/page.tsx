@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, SectionCard, StatCard } from "@/components/ui";
-import { apiGet, apiPut, errorMessage } from "@/lib/api";
+import { apiGet, apiPost, apiPut, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CATEGORY_LABELS, faNumber, labelOf } from "@/lib/format";
-import type { PromptFile, RuntimeLimits, WriterConfig, WriterConfigPage } from "@/lib/types";
+import type { ImageProviderConfig, PromptFile, RuntimeLimits, WriterConfig, WriterConfigPage } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 import type { ResourceState } from "@/lib/use-api";
 
@@ -52,6 +52,8 @@ export default function WriterConfigPage() {
       </div>
 
       <LimitsEditor limits={limits} />
+
+      <ImageProviderSettings />
 
       <SectionCard title="پرامپت‌های مشترک" description="قواعد پایه فارسی، لحن، ساختار و ایمنی که همه نویسنده‌ها استفاده می‌کنند.">
         {data.shared_prompt_files.length === 0 ? (
@@ -214,5 +216,220 @@ function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
         })}
       </div>
     </SectionCard>
+  );
+}
+
+const PROVIDER_TYPE_LABELS: Record<string, string> = {
+  openai_images: "سازگار با OpenAI",
+  mock: "آزمایشی (Mock)",
+};
+
+interface ImageProviderDraft {
+  name: string;
+  provider_type: string;
+  base_url: string;
+  model_name: string;
+  api_key_env_var: string;
+  is_active: boolean;
+}
+
+function ImageProviderSettings() {
+  const providers = useResource<ImageProviderConfig[]>("settings:image-providers", () =>
+    apiGet<ImageProviderConfig[]>("/settings/image-providers"),
+  );
+  const [draft, setDraft] = useState<ImageProviderDraft>({
+    name: "",
+    provider_type: "openai_images",
+    base_url: "https://api.openai.com/v1",
+    model_name: "gpt-image-1",
+    api_key_env_var: "IMAGE_API_KEY",
+    is_active: true,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function submit(action: () => Promise<unknown>, successMessage: string) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await action();
+      setNotice(successMessage);
+      providers.reload();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function createProvider() {
+    void submit(
+      () => apiPost<ImageProviderConfig>("/settings/image-providers", draft),
+      "پیکربندی تولید تصویر ذخیره شد.",
+    );
+  }
+
+  function updateProvider(config: ImageProviderConfig, changes: Record<string, unknown>) {
+    void submit(
+      () => apiPut<ImageProviderConfig>(`/settings/image-providers/${config.id}`, changes),
+      "پیکربندی به‌روزرسانی شد.",
+    );
+  }
+
+  return (
+    <SectionCard
+      title="تنظیمات تولید تصویر"
+      description="ارائه‌دهنده، آدرس پایه و مدل تولید تصویر را بدون تغییر کد مدیریت کنید. کلید API در پایگاه‌داده ذخیره نمی‌شود؛ فقط نام متغیر محیطی آن نگه‌داری می‌شود."
+      action={
+        <button type="button" className="button" onClick={createProvider} disabled={busy || !draft.name.trim()}>
+          افزودن پیکربندی
+        </button>
+      }
+    >
+      <InlineAlert tone="info" title="کلید API فقط از env خوانده می‌شود">
+        سریع‌ترین راه: در فایل <span className="mono">.env</span> مقدار <span className="mono">IMAGE_API_KEY</span> و
+        در صورت نیاز <span className="mono">IMAGE_PROVIDER_BASE_URL</span> و{" "}
+        <span className="mono">IMAGE_MODEL_NAME</span> را تنظیم و سرویس بک‌اند را دوباره بسازید. حتی بدون رکورد در
+        پایگاه‌داده، تولید تصویر از همین متغیرها استفاده می‌کند. اگر پیکربندی را همین‌جا تعریف کنید، فقط «نامِ» متغیر
+        محیطیِ کلید ذخیره می‌شود و مقدار واقعی هنگام فراخوانی از env خوانده می‌شود.
+      </InlineAlert>
+      {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
+      {notice ? <InlineAlert tone="success" title="ذخیره شد">{notice}</InlineAlert> : null}
+
+      {providers.loading ? <LoadingBlock label="در حال خواندن پیکربندی‌های تصویر…" /> : null}
+      {providers.error ? <ErrorState message={providers.error} retry={providers.reload} /> : null}
+      {providers.data && providers.data.length === 0 ? (
+        <EmptyState
+          title="پیکربندی‌ای ثبت نشده"
+          description="با متغیرهای IMAGE_* در .env یا با افزودن یک پیکربندی در همین بخش، تولید تصویر فعال می‌شود."
+        />
+      ) : null}
+      {providers.data && providers.data.length > 0 ? (
+        <div className="writer-grid">
+          {providers.data.map((config) => (
+            <ProviderRow
+              key={config.id}
+              config={config}
+              busy={busy}
+              onSave={(changes) => updateProvider(config, changes)}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      <div className="form-grid">
+        <Field label="نام پیکربندی" hint="مثلاً avalai-images">
+          <input
+            type="text"
+            value={draft.name}
+            onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+          />
+        </Field>
+        <Field label="نوع ارائه‌دهنده">
+          <select
+            value={draft.provider_type}
+            onChange={(event) => setDraft((current) => ({ ...current, provider_type: event.target.value }))}
+          >
+            {Object.entries(PROVIDER_TYPE_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="آدرس پایه" hint="مثلاً https://api.openai.com/v1">
+          <input
+            type="text"
+            value={draft.base_url}
+            onChange={(event) => setDraft((current) => ({ ...current, base_url: event.target.value }))}
+          />
+        </Field>
+        <Field label="مدل تصویر" hint="مثلاً gpt-image-1">
+          <input
+            type="text"
+            value={draft.model_name}
+            onChange={(event) => setDraft((current) => ({ ...current, model_name: event.target.value }))}
+          />
+        </Field>
+        <Field label="متغیر محیطی کلید" hint="فقط نام متغیر؛ مثلاً IMAGE_API_KEY">
+          <input
+            type="text"
+            value={draft.api_key_env_var}
+            onChange={(event) => setDraft((current) => ({ ...current, api_key_env_var: event.target.value }))}
+          />
+        </Field>
+        <Field label="فعال" hint="فقط یک پیکربندی فعال می‌تواند باشد">
+          <input
+            type="checkbox"
+            checked={draft.is_active}
+            onChange={(event) => setDraft((current) => ({ ...current, is_active: event.target.checked }))}
+          />
+        </Field>
+      </div>
+    </SectionCard>
+  );
+}
+
+function ProviderRow({
+  config,
+  busy,
+  onSave,
+}: {
+  config: ImageProviderConfig;
+  busy: boolean;
+  onSave: (changes: Record<string, unknown>) => void;
+}) {
+  const [baseUrl, setBaseUrl] = useState(config.base_url);
+  const [modelName, setModelName] = useState(config.model_name);
+  const [envVar, setEnvVar] = useState(config.api_key_env_var);
+
+  return (
+    <Card className="package-card">
+      <div className="package-head">
+        <div>
+          <Badge tone={config.is_active ? "green" : "neutral"}>{config.is_active ? "فعال" : "غیرفعال"}</Badge>
+          <h3>{config.name}</h3>
+          <span className="mono tiny">{PROVIDER_TYPE_LABELS[config.provider_type] ?? config.provider_type}</span>
+        </div>
+        {!config.is_active ? (
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => onSave({ is_active: true })}
+          >
+            فعال‌سازی
+          </button>
+        ) : null}
+      </div>
+
+      {config.provider_type !== "mock" ? (
+        <div className="form-grid">
+          <Field label="آدرس پایه">
+            <input type="text" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} />
+          </Field>
+          <Field label="مدل تصویر">
+            <input type="text" value={modelName} onChange={(event) => setModelName(event.target.value)} />
+          </Field>
+          <Field label="متغیر محیطی کلید" hint="فقط نام متغیر؛ مقدار واقعی در env می‌ماند">
+            <input type="text" value={envVar} onChange={(event) => setEnvVar(event.target.value)} />
+          </Field>
+          <Field label="ذخیره تغییرات">
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => onSave({ base_url: baseUrl, model_name: modelName, api_key_env_var: envVar })}
+            >
+              ذخیره
+            </button>
+          </Field>
+        </div>
+      ) : (
+        <p className="muted tiny">پیکربندی آزمایشی: تصویر نمونه تولید می‌کند و به کلید نیازی ندارد.</p>
+      )}
+    </Card>
   );
 }

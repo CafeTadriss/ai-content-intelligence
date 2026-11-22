@@ -47,6 +47,7 @@ class MockLLMProvider:
             output_tokens=output_tokens,
             request_duration_ms=duration_ms,
             estimated_cost_usd=0.0,
+            finish_reason="stop",
         )
 
     @staticmethod

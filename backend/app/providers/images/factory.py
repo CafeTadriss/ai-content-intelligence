@@ -1,0 +1,72 @@
+"""Image provider factory.
+
+Resolves the active ``ImageProviderConfig`` row into a live provider. The API
+key is fetched from the environment variable referenced by the config — the
+database never stores the key itself.
+"""
+
+from __future__ import annotations
+
+import os
+
+from app.core.config import Settings
+from app.core.errors import BusinessRuleError
+from app.models.intelligence import ImageProviderConfig
+from app.providers.images.base import ImageProvider, ImageProviderError
+from app.providers.images.mock import MockImageProvider
+from app.providers.images.openai_compatible import OpenAICompatibleImageProvider
+
+
+def build_image_provider(config: ImageProviderConfig, settings: Settings) -> ImageProvider:
+    if config.provider_type == "mock":
+        return MockImageProvider()
+
+    if config.provider_type != "openai_images":
+        raise BusinessRuleError(
+            f"Unsupported image provider type '{config.provider_type}'.",
+            details={"provider_type": config.provider_type},
+        )
+
+    api_key = _resolve_api_key(config, settings)
+    if not api_key:
+        raise BusinessRuleError(
+            f"The image API key is missing. Set the '{config.api_key_env_var}' environment "
+            "variable (process environment or the .env deployment file), or configure an "
+            "active image provider row with the name of the env var that holds the key.",
+            details={"api_key_env_var": config.api_key_env_var},
+        )
+
+    return OpenAICompatibleImageProvider(
+        base_url=config.base_url,
+        api_key=api_key,
+        model=config.model_name,
+        settings=settings,
+        size_map=(config.extra_settings or {}).get("size_map"),
+    )
+
+
+def _resolve_api_key(config: ImageProviderConfig, settings: Settings) -> str:
+    """Resolve the provider key without ever storing or echoing it.
+
+    Resolution order:
+    1. The environment variable named by the config (DB-backed configs point
+       at their own env var; the environment fallback uses ``IMAGE_API_KEY``).
+    2. For the transient environment-fallback config, the application settings
+       value — settings also read the ``.env`` deployment file, so setting
+       ``IMAGE_API_KEY`` (plus optionally ``IMAGE_PROVIDER_BASE_URL`` and
+       ``IMAGE_MODEL_NAME``) in ``.env`` is enough to generate images.
+    """
+
+    env_name = (config.api_key_env_var or "").strip()
+    if env_name:
+        direct = os.environ.get(env_name, "").strip()
+        if direct:
+            return direct
+    if config.name == "env" and settings.image_api_key is not None:
+        value = settings.image_api_key.get_secret_value().strip()
+        if value:
+            return value
+    return ""
+
+
+__all__ = ["ImageProviderError", "build_image_provider"]

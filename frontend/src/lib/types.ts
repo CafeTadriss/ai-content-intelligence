@@ -688,3 +688,106 @@ export interface RssFeedUpdate {
   check_interval_minutes?: number;
   max_items?: number;
 }
+
+export interface VisualBrief {
+  id: string;
+  content_item_id: string;
+  topic_id: string;
+  channel: Channel;
+  placement: string;
+  aspect_ratio: string;
+  style_notes: Record<string, unknown>;
+  prompt_text: string;
+  prompt_version: number;
+  status: string;
+  approved_prompt: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  guideline_id: string | null;
+  created_at: string;
+}
+
+export interface ImageAsset {
+  id: string;
+  visual_brief_id: string;
+  content_item_id: string;
+  source: string;
+  content_type: string;
+  size_bytes: number;
+  checksum: string;
+  provider: string | null;
+  model: string | null;
+  prompt_used: string | null;
+  status: string;
+  is_selected: boolean;
+  original_filename: string | null;
+  created_at: string;
+}
+
+export interface ImageProviderConfig {
+  id: string;
+  name: string;
+  provider_type: string;
+  base_url: string;
+  model_name: string;
+  api_key_env_var: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ImageProviderConfigCreateInput {
+  name: string;
+  provider_type: string;
+  base_url: string;
+  model_name: string;
+  api_key_env_var: string;
+  is_active: boolean;
+}
+
+export interface ContentPlan {
+  cycle_id: string;
+  total_tasks: number;
+  expected_counts: Record<string, number>;
+  tasks: Array<{
+    topic_id: string;
+    topic_title: string;
+    category_slug: string;
+    channel: Channel;
+    brief_id: string;
+    brief_version: number;
+    brief_validation_status: string;
+  }>;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+export interface OpportunityMember {
+  topic_id: string;
+  title: string;
+  status: string;
+  overall_score: number;
+  long_form_suitability: string;
+  keyword: string | null;
+  sources: Array<{
+    url: string;
+    title: string | null;
+    snippet: string | null;
+    provider: string;
+    published_at: string | null;
+  }>;
+}
+
+export interface Opportunity {
+  id: string;
+  discovery_cycle_id: string;
+  category_slug: string;
+  category_name: string;
+  title: string;
+  summary: string | null;
+  status: string;
+  member_count: number;
+  opportunity_score: number;
+  score_breakdown: Record<string, unknown>;
+  members: OpportunityMember[];
+  created_at: string;
+}

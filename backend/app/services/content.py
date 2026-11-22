@@ -35,9 +35,9 @@ from app.providers.llm.base import LLMProvider
 from app.repositories.content import ContentRepository
 from app.repositories.discovery import TopicRepository, WorkflowRunRepository
 from app.repositories.editorial import ContentSelectionRepository
+from app.repositories.intelligence import ContentPlanRepository
 from app.repositories.research import ResearchRepository
 from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
-from app.services.runtime_settings import RuntimeSettingsService
 from app.writers import build_writer
 from app.writers.base.context import BriefContext, WriterContext, WriterResult
 
@@ -150,31 +150,12 @@ class ContentGenerationService:
         if not approved:
             raise BusinessRuleError("No approved topics are available for content generation.")
 
-        approved_counts = Counter(topic.category.slug if topic.category else "unknown" for topic in approved)
-        runtime = RuntimeSettingsService(self.db)
-        approval = runtime.approval_targets()
-        reels_targets = runtime.selection_targets(SelectionType.REELS.value)
-        long_form_targets = runtime.selection_targets(SelectionType.LONG_FORM.value)
-        if (
-            approved_counts.get("ai", 0) != approval["ai"]
-            or approved_counts.get("academic", 0) != approval["academic"]
-        ):
-            raise BusinessRuleError(
-                f"Content generation requires exactly {approval['ai']} approved AI and "
-                f"{approval['academic']} approved Academic topics",
-                details={"approved": dict(approved_counts), "required": approval},
-            )
-
-        reels_topics = self._submitted_selection_topics(
-            cycle_id,
-            SelectionType.REELS.value,
-            targets=reels_targets,
-        )
-        long_form_topics = self._submitted_selection_topics(
-            cycle_id,
-            SelectionType.LONG_FORM.value,
-            targets=long_form_targets,
-        )
+        # The configured targets in writer-config are editorial goals; the plan
+        # follows the actual approved batch and submitted selections so lowered
+        # numbers (e.g. for faster test runs) keep the pipeline end-to-end
+        # usable.
+        reels_topics = self._submitted_selection_topics(cycle_id, SelectionType.REELS.value)
+        long_form_topics = self._submitted_selection_topics(cycle_id, SelectionType.LONG_FORM.value)
 
         approved_by_id = {topic.id: topic for topic in approved}
         briefs: dict[uuid.UUID, ResearchBrief] = {}
@@ -187,7 +168,7 @@ class ContentGenerationService:
                 briefs[topic.id] = brief
         if missing:
             raise BusinessRuleError(
-                "All 30 approved topics need a Research Brief before content generation",
+                f"All {len(approved)} approved topics need a Research Brief before content generation",
                 details={"missing_count": len(missing), "missing_topics": missing[:10]},
             )
 
@@ -220,49 +201,81 @@ class ContentGenerationService:
                 ContentTask(topic=approved_by_id[topic.id], channel=ContentChannel.YOUTUBE, brief=briefs[topic.id])
             )
 
-        self._validate_plan_counts(tasks)
+        self._validate_plan_counts(cycle_id, tasks)
         return tasks
 
-    def _submitted_selection_topics(
-        self, cycle_id: uuid.UUID, selection_type: str, targets: dict[str, int]
-    ) -> list[Topic]:
-        rows = self.selections.list_for_cycle(cycle_id, selection_type)
-        if not rows or not all(row.is_submitted for row in rows):
-            raise BusinessRuleError(f"The {selection_type} selection must be submitted before content generation.")
-        counts = Counter(row.category.slug if row.category else "unknown" for row in rows)
-        for slug, target in targets.items():
-            if counts.get(slug, 0) != target:
-                raise BusinessRuleError(
-                    f"The {selection_type} selection requires exactly {target} {slug} topics.",
-                    details={"selected": dict(counts)},
-                )
-        if len(rows) != sum(targets.values()):
-            raise BusinessRuleError(
-                f"The {selection_type} selection contains an unexpected number of topics.",
-                details={"selected": len(rows), "required": sum(targets.values())},
-            )
-        return [row.topic for row in rows]
+    def plan_snapshot(self, cycle_id: uuid.UUID, tasks: list[ContentTask]) -> dict[str, Any]:
+        """Serialize the derived plan so it can be persisted and inspected."""
 
-    def _expected_counts(self) -> dict[str, int]:
-        """Expected items per channel, derived from the adjustable targets."""
-        runtime = RuntimeSettingsService(self.db)
-        approval = runtime.approval_targets()
-        reels = runtime.selection_targets(SelectionType.REELS.value)
-        long_form = runtime.selection_targets(SelectionType.LONG_FORM.value)
+        expected = self._expected_counts(cycle_id)
         return {
-            ContentChannel.TELEGRAM.value: approval["ai"] + approval["academic"],
-            ContentChannel.INSTAGRAM_REELS.value: reels["ai"] + reels["academic"],
-            ContentChannel.BLOG.value: long_form["ai"] + long_form["academic"],
-            ContentChannel.YOUTUBE.value: long_form["ai"] + long_form["academic"],
+            "cycle_id": str(cycle_id),
+            "total_tasks": len(tasks),
+            "expected_counts": expected,
+            "tasks": [
+                {
+                    "topic_id": str(task.topic.id),
+                    "topic_title": task.topic.title,
+                    "category_slug": task.topic.category.slug if task.topic.category else "",
+                    "channel": task.channel.value,
+                    "brief_id": str(task.brief.id),
+                    "brief_version": task.brief.version,
+                    "brief_validation_status": task.brief.validation_status,
+                }
+                for task in tasks
+            ],
         }
 
-    def _validate_plan_counts(self, tasks: list[ContentTask]) -> None:
+    def persist_plan(
+        self,
+        cycle_id: uuid.UUID,
+        tasks: list[ContentTask],
+        *,
+        created_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Upsert the plan snapshot. Committing stays the caller's decision."""
+
+        snapshot = self.plan_snapshot(cycle_id, tasks)
+        ContentPlanRepository(self.db).upsert(cycle_id, snapshot, created_by=created_by)
+        return snapshot
+
+    def _submitted_selection_topics(self, cycle_id: uuid.UUID, selection_type: str) -> list[Topic]:
+        rows = self.selections.list_for_cycle(cycle_id, selection_type)
+        if not rows:
+            # No selection rows: that channel is simply not part of this cycle.
+            return []
+        if not all(row.is_submitted for row in rows):
+            raise BusinessRuleError(f"The {selection_type} selection must be submitted before content generation.")
+        return [row.topic for row in rows]
+
+    def _expected_counts(self, cycle_id: uuid.UUID) -> dict[str, int]:
+        """Expected items per channel, derived from the actual editorial state.
+
+        The counts follow what is really approved and submitted in this cycle
+        instead of the configured targets, so the packages view stays
+        consistent with generation when the writer-config numbers change.
+        """
+        approved = self.topics.list_approved(cycle_id)
+        reels_rows = self.selections.list_for_cycle(cycle_id, SelectionType.REELS.value)
+        long_form_rows = self.selections.list_for_cycle(cycle_id, SelectionType.LONG_FORM.value)
+        reels = sum(1 for row in reels_rows if row.is_submitted)
+        long_form = sum(1 for row in long_form_rows if row.is_submitted)
+        return {
+            ContentChannel.TELEGRAM.value: len(approved),
+            ContentChannel.INSTAGRAM_REELS.value: reels,
+            ContentChannel.BLOG.value: long_form,
+            ContentChannel.YOUTUBE.value: long_form,
+        }
+
+    def _validate_plan_counts(self, cycle_id: uuid.UUID, tasks: list[ContentTask]) -> None:
         counts = Counter(task.channel.value for task in tasks)
-        expected = self._expected_counts()
-        if dict(counts) != expected or len(tasks) != sum(expected.values()):
+        expected = self._expected_counts(cycle_id)
+        # Zero-count channels are absent from the Counter; normalize both sides.
+        derived = {channel.value: counts.get(channel.value, 0) for channel in ContentChannel}
+        if derived != expected or len(tasks) != sum(expected.values()):
             raise BusinessRuleError(
-                "Derived generation plan does not match the configured weekly output targets.",
-                details={"derived": dict(counts), "expected": expected, "total": len(tasks)},
+                "Derived generation plan does not match the current editorial state.",
+                details={"derived": derived, "expected": expected, "total": len(tasks)},
             )
 
     # ------------------------------------------------------------ execution
@@ -275,6 +288,10 @@ class ContentGenerationService:
         force: bool = False,
     ) -> ContentCycleResult:
         tasks = self.build_plan(cycle_id)
+        # The plan that drove this run is persisted before the first item is
+        # generated, so an interrupted run can be audited against its plan.
+        self.persist_plan(cycle_id, tasks, created_by="workflow")
+        self.db.commit()
         result = ContentCycleResult(cycle_id=cycle_id, status=WorkflowStatus.RUNNING.value)
         total = len(tasks)
 
@@ -500,7 +517,7 @@ class ContentGenerationService:
                 bucket["ready"] += 1
             bucket["by_status"][item.status] = bucket["by_status"].get(item.status, 0) + 1
 
-        expected = self._expected_counts()
+        expected = self._expected_counts(cycle_id)
         workflow = self.workflows.latest_for(workflow_type="content_generation", cycle_id=cycle_id)
         totals = {channel: bucket["total"] for channel, bucket in by_channel.items()}
         ready_total = sum(bucket["ready"] for bucket in by_channel.values())

@@ -27,6 +27,10 @@ class LLMResponse:
     output_tokens: int | None = None
     request_duration_ms: int | None = None
     estimated_cost_usd: float | None = None
+    # Provider-reported stop reason. ``"length"`` means the model hit the token
+    # ceiling and the payload is incomplete; callers must never treat it as a
+    # valid result.
+    finish_reason: str | None = None
 
 
 class LLMProvider(Protocol):
