@@ -9,6 +9,28 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-11-22 — product-level documentation & stabilization)
+
+- Phase 0 repository audit (`docs/audit-report.md`): verified stack, capabilities,
+  gaps, risks and owner decisions (Reddit skipped; publishing default = final
+  approval; Telegram env spelling kept with alias; SPEC.md authoritative).
+- Structured documentation set under `docs/` (architecture, workflows, operations,
+  testing, roadmap) with `docs/README.md` map and `docs/PROJECT_STATUS.md`
+  feature tracker.
+- `app.auth_cli` (`python -m app.auth_cli bootstrap|create-user`): idempotent,
+  env-first first-admin bootstrap — closes the auth chicken-and-egg; the
+  startup lifespan also auto-bootstraps from `AUTH_BOOTSTRAP_ADMIN_*` when set.
+- Restored the `/discovery` management page (settings, runs, schedule, RSS feeds)
+  from orphaned components and re-added the sidebar link (regression from 0055ab3).
+
+### Fixed
+
+- Removed a leaked YouTube API key from `README.md` (secrets are never tracked).
+- Test suite hermeticity: `tests/conftest.py` now neutralizes `IMAGE_API_KEY`,
+  `IMAGE_PROVIDER_BASE_URL` and `IMAGE_MODEL_NAME` (with the existing
+  `YOUTUBE_API_KEY`), so the "no provider" tests never hit real HTTP.
+- Untracked `backend/var/` runtime storage artifacts and gitignored them.
+
 ## [0.3.0] - 2026-11-15
 
 ### Added

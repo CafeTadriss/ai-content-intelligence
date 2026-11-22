@@ -1,0 +1,124 @@
+# PROJECT_STATUS — Feature Tracker
+
+**Last updated:** 2026-11-22
+**Source of truth for what is implemented.** A feature is `IMPLEMENTED` only when backend logic, API, and (where applicable) UI exist and are exercised by tests. UI-only or file-only presence is `IN_PROGRESS`, never `IMPLEMENTED`.
+
+Status vocabulary: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `BLOCKED` · `DEFERRED`
+
+Legend for evidence: **BT** = backend pytest files, **FT** = frontend verification (`typecheck`/`build`), **E2E** = end-to-end HTTP-driven test.
+
+---
+
+## A. Pipeline Core (Phase 1 baseline — verified 2026-11-22, 291 tests green)
+
+| ID | Feature | Status | Priority | Files | Tests | Notes |
+|---|---|---|---|---|---|---|
+| CORE-01 | Discovery cycle + targets (30 AI / 30 Academic) | TESTED | P0 | `services/discovery.py`, `api/v1/discovery.py` | `test_weekly_cycle.py`, `test_discovery_*` | Shortage reported, never invented |
+| CORE-02 | Topic processing & explainable scoring | TESTED | P0 | `services/topic_processing.py` | weekly-cycle tests | Weights in config (`scoring_weight_*`) |
+| CORE-03 | Deterministic clustering → opportunities | TESTED | P0 | `services/clustering.py`, `api/v1/opportunities.py` | `test_phase1_clustering.py` | Merge/split audited; auto after discovery |
+| CORE-04 | Human approval gate 15/15 + defer | TESTED | P0 | `services/approvals.py`, `api/v1/approvals.py` | `test_phase1_approval_gate.py` | Backend-enforced; audited |
+| CORE-05 | Reels selection 7/7 + Long-form 7/7 (shared) | TESTED | P0 | `services/selections.py`, `api/v1/selections.py` | weekly-cycle tests | Blog+YouTube share long-form set |
+| CORE-06 | Deep research (multi-tool) + brief validation | TESTED | P0 | `services/research.py`, `api/v1/research.py` | `test_phase1_research_sources.py`, `test_phase1_research_validation.py` | `needs_review` when <3 independent domains |
+| CORE-07 | 5 channel writers + versioned prompts | TESTED | P0 | `writers/*` | `test_writers.py`, `test_content_generation.py` | Telegram split AI/Academic |
+| CORE-08 | Deterministic QC (never calls LLM) | TESTED | P0 | `services/quality.py`, `api/v1/content.py` | weekly-cycle tests | 4 dimensions per SPEC §6 |
+| CORE-09 | Bounded revisions with snapshots | TESTED | P1 | `services/revision.py`, `models/content.py` | `test_phase1_revision.py` | Default 2, human-blocked after final decision |
+| CORE-10 | Duplicate detection (pgvector + deterministic) | TESTED | P0 | `services/duplicate_checker.py`, `embeddings.py` | `test_cycle_inputs_e2e.py` | Per-category/channel; distinctness-note gate |
+| CORE-11 | Export (JSON/Markdown/CSV) | IMPLEMENTED | P1 | `api/v1/content.py` | e2e | Human copy-paste boundary |
+| CORE-12 | Durable workflow queue + worker + recovery | TESTED | P0 | `services/workflows.py`, `dispatch.py`, `worker.py` | `test_phase1_worker.py` | SKIP LOCKED, lease, bounded attempts |
+| CORE-13 | Manual input (web/YT/text/PDF) | TESTED | P0 | `services/manual_input.py`, `api/v1/inputs.py` | `test_manual_input_*.py` | Shared Input Contract |
+| CORE-14 | Automated discovery (YT/web/RSS) + settings + scheduler | TESTED | P0 | `services/source_discovery.py`, `discovery_scheduler.py` | `test_discovery_runs.py`, `test_discovery_rss.py` | Quota guards; opt-in scheduler |
+| CORE-15 | Visual production (brief→prompt→approve→generate→assets) | TESTED | P1 | `services/visual.py`, `api/v1/visual.py` | `test_phase1_visual.py` | Exact-prompt contract; env fallback |
+| CORE-16 | Audit events for human/system decisions | TESTED | P0 | `repositories/intelligence.py` (`audit_events`) | multiple | Actor, entity, details |
+| CORE-17 | LLM usage tracking + cost estimate | TESTED | P1 | `models/workflow.py` (llm_usage) | weekly-cycle tests | Per-workflow tokens |
+| CORE-18 | MCP tools endpoint (`/mcp`) | IMPLEMENTED | P2 | `app/mcp/` | manual | Streamable HTTP, stateless |
+| CORE-19 | Cancellation + pipeline trace + tool health | TESTED | P1 | `services/cancellation.py`, `pipeline_trace.py`, `tool_health.py` | `test_cancellation_trace_health.py` | |
+
+## B. Authentication & Access (mandate §4)
+
+| ID | Feature | Status | Priority | Files | Tests | Gaps |
+|---|---|---|---|---|---|---|
+| AUTH-01 | Password hashing (PBKDF2) + verify | TESTED | P0 | `services/auth.py` | `test_phase1_auth.py` | — |
+| AUTH-02 | Bearer tokens (HMAC) + expiry | TESTED | P0 | `services/auth.py` | `test_phase1_auth.py` | Stateless: revocation = key rotation |
+| AUTH-03 | Login/logout API | TESTED | P0 | `api/v1/auth.py` | `test_phase1_auth.py` | Logout = client-side discard (stateless) |
+| AUTH-04 | RBAC roles (admin/editor/reviewer/viewer) | TESTED | P0 | `api/deps.py` | `test_phase1_auth.py` | Role guards on sensitive endpoints |
+| AUTH-05 | **Category-scoped roles** (user↔category) | **IN_PROGRESS** | P0 | Phase 2 | Phase 2 | Mandate §4: AI manager ≠ Academic manager |
+| AUTH-06 | **Login UI + token attach + 401 redirect** | **NOT_STARTED** | P0 | Phase 2 | FT | Mandate §4 |
+| AUTH-07 | **Bootstrap admin (env + CLI)** | **TESTED** | P0 | `app/auth_cli.py`, `main.py` | `test_auth_cli.py` | Both env-at-startup and CLI paths |
+| AUTH-08 | **Seed 3 initial accounts** (AI mgr / Academic mgr / Super admin) | **NOT_STARTED** | P0 | Phase 2 | Phase 2 | No default passwords; env-driven |
+| AUTH-09 | Login rate limiting + lockout | **NOT_STARTED** | P1 | Phase 2 | Phase 2 | Mandate §4.2 |
+| AUTH-10 | Forced initial password change | **NOT_STARTED** | P2 | Phase 2 | Phase 2 | Mandate §4.2 |
+| AUTH-11 | User deactivate + audit | PARTIAL | P1 | `is_active` checked at login | — | No admin UI to deactivate yet (Phase 2) |
+
+## C. Dashboards (mandate §5)
+
+| ID | Feature | Status | Priority | Files | Gaps |
+|---|---|---|---|---|---|
+| UI-01 | Global weekly dashboard | IMPLEMENTED | P0 | `frontend/src/app/page.tsx` | Not category-scoped |
+| UI-02 | Cycle workspace (9 tabs) | IMPLEMENTED | P0 | `frontend/src/app/cycles/**` | — |
+| UI-03 | Manual inputs screens | IMPLEMENTED | P0 | `frontend/src/app/inputs/**` | — |
+| UI-04 | **Discovery management page (restored)** | **IMPLEMENTED** | P0 | `frontend/src/app/discovery/page.tsx` | Restored 2026-11-22 from orphaned components; FT pass |
+| UI-05 | **Category-scoped dashboards (AI / Academic)** | **NOT_STARTED** | P0 | Phase 2 | Mandate §5: Overview→Settings, 11 sections |
+| UI-06 | **Super Admin dashboard** (system-wide) | **NOT_STARTED** | P1 | Phase 2 | Real data only; no demo numbers |
+| UI-07 | Visual panel (briefs/assets) | IMPLEMENTED | P1 | `components/visual-panel.tsx` | — |
+| UI-08 | Monitoring + trace + tool health views | IMPLEMENTED | P1 | `app/cycles/[cycleId]/monitoring` | — |
+
+## D. Publishing — Blog (mandate §11)
+
+| ID | Feature | Status | Priority | Files | Gaps |
+|---|---|---|---|---|---|
+| BLOG-01 | **Public blog: list/search/category** | **NOT_STARTED** | P0 | Phase 5 | Standalone inside this project (per mandate: NOT pretending to be cafetadris.com) |
+| BLOG-02 | **Public blog: article page (RTL, TOC, related)** | **NOT_STARTED** | P0 | Phase 5 | Safe sanitized HTML |
+| BLOG-03 | **Blog Studio (edit title/slug/SEO, preview, publish lifecycle)** | **NOT_STARTED** | P0 | Phase 5 | DRAFT→IN_REVIEW→APPROVED→SCHEDULED→PUBLISHED |
+| BLOG-04 | **blog_articles schema (slug/SEO/cover/status)** | **NOT_STARTED** | P0 | Phase 5 migration | |
+
+## E. Publishing — Telegram (mandate §12)
+
+| ID | Feature | Status | Priority | Files | Gaps |
+|---|---|---|---|---|---|
+| TG-01 | **Bot provider (sendMessage/sendPhoto + caption limits)** | **NOT_STARTED** | P0 | Phase 6 | Token only via env; never logged |
+| TG-02 | **Publishing jobs/attempts + idempotency + retry** | **NOT_STARTED** | P0 | Phase 6 migration + services | `workflow_runs.idempotency_key` pattern reused |
+| TG-03 | **Scheduling (worker-based, browser-independent)** | **NOT_STARTED** | P0 | Phase 6 | Timezone-aware |
+| TG-04 | **Publishing policy engine (category×channel)** | **NOT_STARTED** | P0 | Phase 6 | Default: mandatory final approval (owner decision 2026-11-22) |
+| TG-05 | **Publish UI (preview, send, schedule, cancel, history)** | **NOT_STARTED** | P0 | Phase 6 | Message ID + status captured |
+| TG-06 | Env names: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNE_USERNAME` (+ standard alias) | **NOT_STARTED** | P1 | Phase 6 | Mandate name kept; alias documented |
+
+## F. Observability (mandate §15)
+
+| ID | Feature | Status | Priority | Files | Gaps |
+|---|---|---|---|---|---|
+| OBS-01 | Structured JSON logs (secret-free) | TESTED | P0 | `core/logging.py` | — |
+| OBS-02 | Pipeline trace per workflow + monitoring API | TESTED | P1 | `services/pipeline_trace.py` | — |
+| OBS-03 | **OpenTelemetry tracing (spans per stage/agent/LLM call, TraceId propagation)** | **NOT_STARTED** | P1 | Phase 7 | Worker propagation included |
+| OBS-04 | **Metrics (workflow duration, queue depth, token usage, publish success)** | **NOT_STARTED** | P1 | Phase 7 | Optional OTLP endpoint |
+| OBS-05 | **Error Center + audit browsing UI** | **NOT_STARTED** | P1 | Phase 2/7 | Super Admin section |
+
+## G. Security & Ops
+
+| ID | Feature | Status | Priority | Files | Notes |
+|---|---|---|---|---|---|
+| SEC-01 | SSRF-safe fetching (scheme/DNS/IP/redirect/size/type/timeout) | TESTED | P0 | `providers/fetch/safe_http.py` | `test_ssrf.py` |
+| SEC-02 | Upload validation (type allow-list, size, magic bytes, path traversal) | TESTED | P0 | `services/visual.py`, `providers/storage/local.py` | — |
+| SEC-03 | Secrets: env-only, never logged/returned | TESTED | P0 | providers + services | `api_key_env_var` pattern |
+| SEC-04 | **API input validation/sanitization for new surfaces** | IN_PROGRESS | P0 | per-phase | Blog HTML sanitize in Phase 5 |
+| SEC-05 | **Global rate limiting** | NOT_STARTED | P2 | Phase 7 | SlowAPI-style, in-process |
+| OPS-01 | Docker Compose (3 services + healthchecks) | IMPLEMENTED | P0 | `docker-compose.yml` | — |
+| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `e8f1a2b3c4d5` |
+| OPS-03 | **Backup & recovery doc** | NOT_STARTED | P2 | Phase 7 | pg_dump cron guidance |
+
+## H. Explicitly skipped (with reasons)
+
+| Item | Reason |
+|---|---|
+| Reddit discovery adapter | Owner decision 2026-11-22: keep SPEC exclusion ("never, per prompt"); revisit on request |
+| Multi-agent frameworks (LangGraph/CrewAI) | SPEC/AGENTS: writers are specialized components, not autonomous agents |
+| Celery/Redis | Durable DB queue suffices at current scale; interface replaceable |
+| Image auto-generation inside content workflow | Human-in-the-loop by design (prompt approval gate) |
+
+---
+
+## Verification snapshot (2026-11-22)
+
+- Backend: `pytest -q` → **291 passed** (isolated `cafetadris_test` DB)
+- Lint: `ruff check app` → clean
+- Frontend: `npm run typecheck` → clean; `npm run build` → success (19 routes incl. restored `/discovery`)
+- Migrations: single head `e8f1a2b3c4d5`; upgrade/downgrade verified in Phase 1 report

@@ -45,13 +45,16 @@ backend/
   migrations/versions/ Alembic revisions
   tests/               unit, integration, API and full weekly-cycle tests
 frontend/
-  src/app/             18 product screens (App Router)
+  src/app/             product screens (App Router)
   src/components/      shared editorial UI
   src/lib/             typed API client and response types
 docs/
-  SPEC.md              product specification
+  README.md            documentation map
+  SPEC.md              product specification (authoritative)
   AGENTS.md            engineering and AI rules
-  IMPLEMENTATION_PLAN.md
+  PROJECT_STATUS.md    feature tracker (what is real)
+  audit-report.md      Phase 0 repository audit
+  architecture/ workflows/ operations/ testing/ roadmap/
 ```
 
 ## Quick start with Docker Compose
