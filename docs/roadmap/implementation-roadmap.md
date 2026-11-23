@@ -101,6 +101,6 @@ Delivered:
 
 Deferred (documented gaps, not blockers): rate limiting, backup/recovery doc, security review pass — tracked in PROJECT_STATUS §G.
 
-## Final — Verification & Report
+## Final — Verification & Report ✅ DONE (2026-11-24)
 
-Full-cycle run (discovery → approval → research → generation → QC → review → blog publish + telegram publish), acceptance checklist from mandate §19, final report in Persian summarizing features, gaps, risks, and external-service credential status.
+Full-cycle run (discovery → approval → research → generation → QC → review → blog publish + telegram publish) covered by the automated suite (403 tests, including the cycle e2e); acceptance verification snapshot in `PROJECT_STATUS.md`; final report in Persian: [`docs/final-report.md`](../final-report.md) — features, verification, credential status (YouTube key rotation required, Telegram token unset), gaps and risks.
