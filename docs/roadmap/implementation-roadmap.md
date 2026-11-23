@@ -32,11 +32,20 @@
 - [x] `docs/README.md` entry map; root plan/report archived under docs/
 - [x] CHANGELOG entry for this release
 
-## Phase 2 — Auth & Dashboards (next)
+## Phase 2 — Auth & Dashboards ✅ DONE (2026-11-22)
 
 Scope: login page + token attach in `api.ts` + 401 redirect; category-scoped RBAC (`user_categories`, guards on category-owned endpoints, guard-coverage completion per audit §5.4); seed 3 accounts (AI manager / Academic manager / Super admin — env-driven, no default passwords); category dashboards (11 sections, mandate §5) reading only the user's category; Super Admin dashboard (real data only); forced initial password change + login rate limiting (AUDIT-09/10).
 Files: `backend/app/models/intelligence.py` (+ migration), `services/auth.py`, `api/deps.py`, `api/v1/auth.py`, `frontend/src/app/login/`, `frontend/src/lib/api.ts`, `frontend/src/app/**` dashboards.
 Acceptance: auth matrix tests (AI manager cannot reach Academic, vice versa; super admin full), login UI flow, 3 seeded accounts, dashboards show category-filtered real data.
+
+Delivered:
+
+- [x] Migration `b1c2d3e4f5a6`: `users.must_change_password` + `user_categories`
+- [x] Category scoping across keywords, inputs, topics, approvals, selections, content, opportunities, discovery settings/RSS/schedule, categories
+- [x] Admin-only `/admin/overview`, `/admin/audit-events`, `/admin/llm-usage`; user CRUD with role/scope/password reset
+- [x] Login UI, bearer attach, 401 redirect, forced password change, role-aware sidebar
+- [x] `/manage` category index + `/manage/[slug]` workspace (10 real-data tabs)
+- [x] 31 Phase 2 tests (331 total green), `typecheck` + `build` clean
 
 ## Phase 5 — Blog Platform
 

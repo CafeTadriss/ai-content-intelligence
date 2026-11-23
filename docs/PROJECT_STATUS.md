@@ -41,13 +41,14 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | AUTH-02 | Bearer tokens (HMAC) + expiry | TESTED | P0 | `services/auth.py` | `test_phase1_auth.py` | Stateless: revocation = key rotation |
 | AUTH-03 | Login/logout API | TESTED | P0 | `api/v1/auth.py` | `test_phase1_auth.py` | Logout = client-side discard (stateless) |
 | AUTH-04 | RBAC roles (admin/editor/reviewer/viewer) | TESTED | P0 | `api/deps.py` | `test_phase1_auth.py` | Role guards on sensitive endpoints |
-| AUTH-05 | **Category-scoped roles** (user↔category) | **IN_PROGRESS** | P0 | Phase 2 | Phase 2 | Mandate §4: AI manager ≠ Academic manager |
-| AUTH-06 | **Login UI + token attach + 401 redirect** | **NOT_STARTED** | P0 | Phase 2 | FT | Mandate §4 |
+| AUTH-05 | **Category-scoped roles** (user↔category) | **TESTED** | P0 | `models/intelligence.py` (`user_categories`), `api/deps.py`, migration `b1c2d3e4f5a6` | `test_phase2_rbac.py` | 31-test scope matrix: reads filtered, mutations asserted; cluster `rebuild` is admin-only |
+| AUTH-06 | **Login UI + token attach + 401 redirect** | **IMPLEMENTED** | P0 | `app/login/`, `components/auth-provider.tsx`, `lib/api.ts`, `lib/auth.ts` | FT | Bearer stored client-side; 401 clears session and returns to `/login?next=…` |
 | AUTH-07 | **Bootstrap admin (env + CLI)** | **TESTED** | P0 | `app/auth_cli.py`, `main.py` | `test_auth_cli.py` | Both env-at-startup and CLI paths |
-| AUTH-08 | **Seed 3 initial accounts** (AI mgr / Academic mgr / Super admin) | **NOT_STARTED** | P0 | Phase 2 | Phase 2 | No default passwords; env-driven |
-| AUTH-09 | Login rate limiting + lockout | **NOT_STARTED** | P1 | Phase 2 | Phase 2 | Mandate §4.2 |
-| AUTH-10 | Forced initial password change | **NOT_STARTED** | P2 | Phase 2 | Phase 2 | Mandate §4.2 |
-| AUTH-11 | User deactivate + audit | PARTIAL | P1 | `is_active` checked at login | — | No admin UI to deactivate yet (Phase 2) |
+| AUTH-08 | **Seed 3 initial accounts** (AI mgr / Academic mgr / Super admin) | **TESTED** | P0 | `app/seed/__init__.py`, `services/auth.py` | `test_phase2_rbac.py` | Env-driven, no default passwords; all forced to change password |
+| AUTH-09 | Login rate limiting + lockout | **TESTED** | P1 | `services/auth.py` | `test_phase2_rbac.py` | 5 failures / 15 min window, 15 min lockout (in-process) |
+| AUTH-10 | Forced initial password change | **TESTED** | P2 | `services/auth.py`, `api/deps.py`, `components/auth-provider.tsx` | `test_phase2_rbac.py` | API-level gate: only `/auth/me` + `/auth/change-password` allowed until changed |
+| AUTH-11 | User deactivate + audit | **TESTED** | P1 | `services/auth.py`, `app/admin/page.tsx` | `test_phase2_rbac.py` | Admin UI toggles `is_active`; every change audited |
+| AUTH-12 | Global `/api/v1` authentication gate | **TESTED** | P0 | `api/v1/router.py`, `api/deps.py` | `test_phase2_rbac.py` | Login is the only public path; per-request principal cache |
 
 ## C. Dashboards (mandate §5)
 
@@ -57,8 +58,8 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | UI-02 | Cycle workspace (9 tabs) | IMPLEMENTED | P0 | `frontend/src/app/cycles/**` | — |
 | UI-03 | Manual inputs screens | IMPLEMENTED | P0 | `frontend/src/app/inputs/**` | — |
 | UI-04 | **Discovery management page (restored)** | **IMPLEMENTED** | P0 | `frontend/src/app/discovery/page.tsx` | Restored 2026-11-22 from orphaned components; FT pass |
-| UI-05 | **Category-scoped dashboards (AI / Academic)** | **NOT_STARTED** | P0 | Phase 2 | Mandate §5: Overview→Settings, 11 sections |
-| UI-06 | **Super Admin dashboard** (system-wide) | **NOT_STARTED** | P1 | Phase 2 | Real data only; no demo numbers |
+| UI-05 | **Category-scoped dashboards (AI / Academic)** | **IMPLEMENTED** | P0 | `frontend/src/app/manage/**` | `/manage` + `/manage/[slug]` (10 tabs); real scoped endpoints only; blog/Telegram publishing marked upcoming, no fake buttons |
+| UI-06 | **Super Admin dashboard** (system-wide) | **IMPLEMENTED** | P1 | `frontend/src/app/admin/page.tsx` | `/admin` (overview, audit, LLM usage, user CRUD) from real `/admin/*` and `/auth/users` data |
 | UI-07 | Visual panel (briefs/assets) | IMPLEMENTED | P1 | `components/visual-panel.tsx` | — |
 | UI-08 | Monitoring + trace + tool health views | IMPLEMENTED | P1 | `app/cycles/[cycleId]/monitoring` | — |
 
@@ -90,7 +91,7 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | OBS-02 | Pipeline trace per workflow + monitoring API | TESTED | P1 | `services/pipeline_trace.py` | — |
 | OBS-03 | **OpenTelemetry tracing (spans per stage/agent/LLM call, TraceId propagation)** | **NOT_STARTED** | P1 | Phase 7 | Worker propagation included |
 | OBS-04 | **Metrics (workflow duration, queue depth, token usage, publish success)** | **NOT_STARTED** | P1 | Phase 7 | Optional OTLP endpoint |
-| OBS-05 | **Error Center + audit browsing UI** | **NOT_STARTED** | P1 | Phase 2/7 | Super Admin section |
+| OBS-05 | **Error Center + audit browsing UI** | **IN_PROGRESS** | P1 | Phase 2/7 | Audit browsing shipped in `/admin`; dedicated Error Center remains for Phase 7 |
 
 ## G. Security & Ops
 
@@ -102,7 +103,7 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | SEC-04 | **API input validation/sanitization for new surfaces** | IN_PROGRESS | P0 | per-phase | Blog HTML sanitize in Phase 5 |
 | SEC-05 | **Global rate limiting** | NOT_STARTED | P2 | Phase 7 | SlowAPI-style, in-process |
 | OPS-01 | Docker Compose (3 services + healthchecks) | IMPLEMENTED | P0 | `docker-compose.yml` | — |
-| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `e8f1a2b3c4d5` |
+| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `b1c2d3e4f5a6` |
 | OPS-03 | **Backup & recovery doc** | NOT_STARTED | P2 | Phase 7 | pg_dump cron guidance |
 
 ## H. Explicitly skipped (with reasons)
@@ -116,9 +117,18 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 ---
 
-## Verification snapshot (2026-11-22)
+## Verification snapshot (2026-11-22, after Phase 2)
 
-- Backend: `pytest -q` → **291 passed** (isolated `cafetadris_test` DB)
-- Lint: `ruff check app` → clean
-- Frontend: `npm run typecheck` → clean; `npm run build` → success (19 routes incl. restored `/discovery`)
-- Migrations: single head `e8f1a2b3c4d5`; upgrade/downgrade verified in Phase 1 report
+- Backend: `pytest -q` → **331 passed** (isolated `cafetadris_test` DB)
+- Lint: `ruff check app tests/test_phase2_rbac.py` → clean
+- Frontend: `npm run typecheck` → clean; `npm run build` → success (24 routes incl. `/login`, `/admin`, `/manage`, `/manage/[slug]`)
+- Migrations: single head `b1c2d3e4f5a6`; Phase 2 migration applied to the dev database
+- Auth matrix: admin unrestricted; AI/Academic managers see and mutate only their category; forced password change blocks the API until completed
+
+## Phase 2 implementation notes (2026-11-22)
+
+- **Scoping policy:** cycle-level operations (create/start cycle, content/quality start, exports) are role-gated only; category-owned reads are filtered by `user_categories`; category-owned mutations assert the entity's category is inside the caller's scope. Cluster `rebuild` stays admin-only because it recomputes the whole platform; `merge`/`split` remain scoped.
+- **Global gate:** every `/api/v1` route requires a bearer token when `AUTH_ENABLED=true`, except `/api/v1/auth/login`. The principal is verified once per request and cached on `request.state`.
+- **Account lifecycle:** admin-created accounts and seeded accounts carry `must_change_password=true`; until they change it, the API only exposes `/auth/me` and `/auth/change-password`.
+- **Admin UI:** `/admin` reads `/admin/overview`, `/admin/audit-events`, `/admin/llm-usage` and `/auth/users`; no demo numbers.
+- **Category workspace:** `/manage/[slug]` composes real scoped endpoints for discovery, keywords, inputs, topics, opportunities, approvals, content, quality and publication status.

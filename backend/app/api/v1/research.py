@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_editor
+from app.api.deps import CategoryScope, assert_topic_allowed, get_category_scope, get_db, require_editor
 from app.core.errors import NotFoundError
 from app.models.enums import WorkflowType
 from app.models.research import ResearchBrief
@@ -57,6 +57,8 @@ def _topic_repo(db: Annotated[Session, Depends(get_db)]) -> TopicRepository:
 
 TopicRepoDep = Annotated[TopicRepository, Depends(_topic_repo)]
 
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
+
 
 def _brief_read(brief: ResearchBrief) -> ResearchBriefRead:
     topic = brief.topic
@@ -104,8 +106,12 @@ def start_research(
 
 
 @router.get("/cycles/{cycle_id}/research", response_model=ResearchProgressRead)
-def get_research_progress(cycle_id: uuid.UUID, service: ServiceDep) -> ResearchProgressRead:
-    progress = service.progress(cycle_id)
+def get_research_progress(
+    cycle_id: uuid.UUID,
+    service: ServiceDep,
+    scope: ScopeDep,
+) -> ResearchProgressRead:
+    progress = service.progress(cycle_id, category_ids=scope.allowed_ids if scope.is_scoped else None)
     workflow = progress.get("workflow")
     return ResearchProgressRead(
         cycle_id=progress["cycle_id"],
@@ -120,16 +126,19 @@ def get_research_progress(cycle_id: uuid.UUID, service: ServiceDep) -> ResearchP
 
 
 @router.get("/cycles/{cycle_id}/research/briefs", response_model=list[ResearchBriefRead])
-def list_research_briefs(cycle_id: uuid.UUID, repo: ResearchRepoDep) -> list[ResearchBriefRead]:
-    return [_brief_read(brief) for brief in repo.briefs_for_cycle(cycle_id)]
+def list_research_briefs(cycle_id: uuid.UUID, repo: ResearchRepoDep, scope: ScopeDep) -> list[ResearchBriefRead]:
+    briefs = repo.briefs_for_cycle(cycle_id, category_ids=scope.allowed_ids if scope.is_scoped else None)
+    return [_brief_read(brief) for brief in briefs]
 
 
 @router.get("/topics/{topic_id}/research-brief", response_model=ResearchBriefRead)
 def get_topic_research_brief(
     topic_id: uuid.UUID,
     repo: ResearchRepoDep,
+    scope: ScopeDep,
     version: int | None = Query(default=None, ge=1),
 ) -> ResearchBriefRead:
+    assert_topic_allowed(scope, repo.db, topic_id)
     brief = (
         repo.get_brief_by_version(topic_id, version) if version is not None else repo.latest_brief_for_topic(topic_id)
     )
@@ -139,18 +148,25 @@ def get_topic_research_brief(
 
 
 @router.get("/topics/{topic_id}/research-runs", response_model=list[ResearchRunRead])
-def list_topic_research_runs(topic_id: uuid.UUID, repo: ResearchRepoDep) -> list[ResearchRunRead]:
+def list_topic_research_runs(topic_id: uuid.UUID, repo: ResearchRepoDep, scope: ScopeDep) -> list[ResearchRunRead]:
+    assert_topic_allowed(scope, repo.db, topic_id)
     return [ResearchRunRead.model_validate(run) for run in repo.list_runs_for_topic(topic_id)]
 
 
 @router.get("/research/runs/{run_id}/sources", response_model=list[ResearchSourceRead])
-def list_run_sources(run_id: uuid.UUID, repo: ResearchRepoDep) -> list[ResearchSourceRead]:
+def list_run_sources(run_id: uuid.UUID, repo: ResearchRepoDep, scope: ScopeDep) -> list[ResearchSourceRead]:
+    run = repo.get_run(run_id)
+    if run is None:
+        raise NotFoundError("Research run not found")
+    assert_topic_allowed(scope, repo.db, run.topic_id)
     return [ResearchSourceRead.model_validate(source) for source in repo.list_sources(run_id)]
 
 
 @router.get("/research/sources/{source_id}", response_model=ResearchSourceRead)
-def get_research_source(source_id: uuid.UUID, repo: ResearchRepoDep) -> ResearchSourceRead:
+def get_research_source(source_id: uuid.UUID, repo: ResearchRepoDep, scope: ScopeDep) -> ResearchSourceRead:
     source = repo.get_source(source_id)
     if source is None:
         raise NotFoundError("Research source not found")
+    run = repo.get_run(source.research_run_id)
+    assert_topic_allowed(scope, repo.db, run.topic_id if run else None)
     return ResearchSourceRead.model_validate(source)

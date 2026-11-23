@@ -9,6 +9,28 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-11-22 — Phase 2: authentication, RBAC and dashboards)
+
+- **Category-scoped RBAC** (migration `b1c2d3e4f5a6`): `users.must_change_password`
+  and `user_categories`; scoped reads filter by the caller's categories and
+  scoped mutations assert entity ownership. Cycle-level operations stay
+  role-gated; cluster `rebuild` stays admin-only.
+- **Global API gate**: every `/api/v1` route now requires a bearer token when
+  `AUTH_ENABLED=true` (only `/auth/login` is public), with a per-request
+  principal cache.
+- **Account governance**: login rate limiting/lockout, forced password change
+  (API-enforced), admin user CRUD with role/scope changes and audited password
+  resets, and env-driven seeding of the three initial roles.
+- **Super Admin dashboard** (`/admin`): real overview aggregates, audit-event
+  browsing, LLM usage/cost and user management.
+- **Category workspace** (`/manage`, `/manage/[slug]`): ten real-data tabs
+  (overview, discovery, keywords, inputs, topics, opportunities, approvals,
+  content, quality, publishing status) using only scoped endpoints.
+- **Auth UI**: `/login`, bearer-token attachment, 401 → `/login?next=…`,
+  role-aware sidebar with user block and logout, forced-password-change screen.
+- Authenticated exports/images: `apiDownload` for protected files and
+  `AuthenticatedImage` for generated assets.
+
 ### Added (2026-11-22 — product-level documentation & stabilization)
 
 - Phase 0 repository audit (`docs/audit-report.md`): verified stack, capabilities,

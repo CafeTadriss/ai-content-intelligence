@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_editor
+from app.api.deps import CategoryScope, get_category_scope, get_db, require_editor
 from app.core.errors import NotFoundError
 from app.models.discovery import DiscoveryCycle
 from app.models.enums import WorkflowType
@@ -47,6 +47,7 @@ def _workflow_service(db: Annotated[Session, Depends(get_db)]) -> WorkflowServic
 
 
 WorkflowServiceDep = Annotated[WorkflowService, Depends(_workflow_service)]
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
 def _discovery_service(db: Annotated[Session, Depends(get_db)]) -> DiscoveryService:
@@ -61,7 +62,13 @@ DiscoveryServiceDep = Annotated[DiscoveryService, Depends(_discovery_service)]
 
 
 @router.post("/cycles", response_model=DiscoveryCycleRead, status_code=201)
-def create_cycle(payload: DiscoveryCycleCreate, repo: CycleRepoDep) -> DiscoveryCycle:
+def create_cycle(
+    payload: DiscoveryCycleCreate,
+    repo: CycleRepoDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
+) -> DiscoveryCycle:
+    # Cycle creation is a platform-level operation (targets both categories);
+    # scoped managers work inside cycles created here or by admins.
     from app.services.runtime_settings import RuntimeSettingsService
 
     limits = RuntimeSettingsService(repo.db).get_limits()
@@ -129,20 +136,34 @@ def get_discovery_progress(cycle_id: uuid.UUID, service: DiscoveryServiceDep) ->
 def list_topics(
     cycle_id: uuid.UUID,
     repo: TopicRepoDep,
+    scope: ScopeDep,
     category_id: uuid.UUID | None = None,
     status: str | None = None,
     search: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> Page[TopicRead]:
-    items, total = repo.list(
-        cycle_id=cycle_id,
-        category_id=category_id,
-        status=status,
-        search=search,
-        limit=limit,
-        offset=offset,
-    )
+    if scope.is_scoped:
+        if category_id is not None:
+            scope.assert_allowed(category_id)
+        items, total = repo.list(
+            cycle_id=cycle_id,
+            category_id=category_id,
+            category_ids=scope.allowed_ids or [],
+            status=status,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        items, total = repo.list(
+            cycle_id=cycle_id,
+            category_id=category_id,
+            status=status,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
     return Page[TopicRead](
         items=[TopicRead.from_model(item) for item in items],
         total=total,
@@ -152,8 +173,9 @@ def list_topics(
 
 
 @router.get("/topics/{topic_id}", response_model=TopicRead)
-def get_topic(topic_id: uuid.UUID, repo: TopicRepoDep) -> TopicRead:
+def get_topic(topic_id: uuid.UUID, repo: TopicRepoDep, scope: ScopeDep) -> TopicRead:
     topic = repo.get(topic_id)
     if topic is None:
         raise NotFoundError("Topic not found")
+    scope.assert_allowed(topic.category_id)
     return TopicRead.from_model(topic)

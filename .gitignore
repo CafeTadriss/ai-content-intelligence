@@ -30,3 +30,5 @@ frontend/node_modules/
 .vscode/
 pgdata/
 backend/var/
+api_key.txt
+*.key

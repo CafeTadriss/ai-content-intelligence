@@ -426,11 +426,16 @@ class ResearchService:
             )
             raise
 
-    def progress(self, cycle_id: uuid.UUID) -> dict[str, Any]:
+    def progress(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> dict[str, Any]:
         cycle = self.cycles.get(cycle_id)
         if cycle is None:
             raise NotFoundError("Discovery cycle not found")
-        approved = self.topics.list_approved(cycle_id)
+        approved = self.topics.list_approved(cycle_id, category_ids=category_ids)
         statuses: list[dict[str, Any]] = []
         counts = Counter()
         for topic in approved:

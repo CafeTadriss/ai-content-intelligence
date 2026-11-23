@@ -8,7 +8,13 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_reviewer
+from app.api.deps import (
+    CategoryScope,
+    assert_topic_ids_allowed,
+    get_category_scope,
+    get_db,
+    require_reviewer,
+)
 from app.core.errors import BusinessRuleError, ConflictError
 from app.models.enums import WorkflowType
 from app.schemas.approvals import (
@@ -30,6 +36,8 @@ def _service(db: Annotated[Session, Depends(get_db)]) -> ApprovalService:
 
 ServiceDep = Annotated[ApprovalService, Depends(_service)]
 
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
+
 
 def _workflow_service(db: Annotated[Session, Depends(get_db)]) -> WorkflowService:
     return WorkflowService(db)
@@ -39,14 +47,18 @@ WorkflowServiceDep = Annotated[WorkflowService, Depends(_workflow_service)]
 
 
 @router.get("/cycles/{cycle_id}/approvals", response_model=ApprovalStatusRead)
-def get_approval_status(cycle_id: uuid.UUID, service: ServiceDep) -> ApprovalStatusRead:
-    return service.status(cycle_id)
+def get_approval_status(cycle_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> ApprovalStatusRead:
+    return service.status(cycle_id, category_ids=scope.allowed_ids if scope.is_scoped else None)
 
 
 @router.post("/cycles/{cycle_id}/approvals/validate", response_model=ApprovalValidationRead)
 def validate_approvals(
-    cycle_id: uuid.UUID, payload: ApprovalSubmitRequest, service: ServiceDep
+    cycle_id: uuid.UUID,
+    payload: ApprovalSubmitRequest,
+    service: ServiceDep,
+    scope: Annotated[CategoryScope, Depends(get_category_scope)],
 ) -> ApprovalValidationRead:
+    assert_topic_ids_allowed(scope, service.db, (decision.topic_id for decision in payload.decisions))
     return service.validate(cycle_id, payload).as_read()
 
 
@@ -57,8 +69,11 @@ def submit_approvals(
     service: ServiceDep,
     workflows: WorkflowServiceDep,
     background_tasks: BackgroundTasks,
+    scope: Annotated[CategoryScope, Depends(get_category_scope)],
     _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ApprovalSubmitRead:
+    # Managers may only approve topics inside their own categories.
+    assert_topic_ids_allowed(scope, service.db, (decision.topic_id for decision in payload.decisions))
     status = service.submit(cycle_id, payload)
     research_workflow_id: uuid.UUID | None = None
     advanced = False

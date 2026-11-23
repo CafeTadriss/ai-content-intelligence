@@ -275,6 +275,10 @@ export interface ContentItem {
   review_note: string | null;
   reviewed_at: string | null;
   error_message: string | null;
+  revision_count: number;
+  publication_status: string;
+  published_at: string | null;
+  publication_reference: string | null;
   latest_quality: QualityCheck | null;
   created_at: string;
   updated_at: string;
@@ -791,3 +795,85 @@ export interface Opportunity {
   members: OpportunityMember[];
   created_at: string;
 }
+
+// ---------------------------------------------------------------- admin & auth
+
+export interface CountBucket {
+  key: string;
+  count: number;
+}
+
+export interface AdminOverview {
+  users: CountBucket[];
+  cycles: CountBucket[];
+  topics: CountBucket[];
+  content_items: CountBucket[];
+  approvals: CountBucket[];
+  selections: CountBucket[];
+  research_runs: CountBucket[];
+  research_briefs: number;
+  workflows: CountBucket[];
+  publications: CountBucket[];
+  published_archive: number;
+  llm_usage: {
+    requests: number;
+    input_tokens: number;
+    output_tokens: number;
+    duration_ms_total: number;
+    estimated_cost_usd: number;
+    queue_pending: number;
+  };
+}
+
+export interface AuditEvent {
+  id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id: string | null;
+  actor: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditPage {
+  items: AuditEvent[];
+  total: number;
+}
+
+export interface LLMUsageRow {
+  id: string;
+  provider: string;
+  model: string;
+  prompt_name: string | null;
+  prompt_version: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  request_duration_ms: number | null;
+  estimated_cost_usd: number | null;
+  created_at: string;
+}
+
+export interface LLMUsagePage {
+  items: LLMUsageRow[];
+  total: number;
+  totals: {
+    input_tokens: number;
+    output_tokens: number;
+    estimated_cost_usd: number;
+  };
+}
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: string;
+  is_active: boolean;
+  must_change_password: boolean;
+  category_ids: string[];
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export const USER_ROLES = ["admin", "editor", "reviewer", "viewer"] as const;
+export type UserRole = (typeof USER_ROLES)[number];

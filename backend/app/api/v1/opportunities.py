@@ -13,8 +13,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_editor
-from app.core.errors import NotFoundError
+from app.api.deps import CategoryScope, assert_topic_ids_allowed, get_category_scope, get_db, require_editor
+from app.core.errors import NotFoundError, PermissionDeniedError
 from app.models.intelligence import TopicCluster
 from app.repositories.discovery import DiscoveryCycleRepository
 from app.repositories.intelligence import TopicClusterRepository
@@ -37,6 +37,7 @@ def _service(db: Annotated[Session, Depends(get_db)]) -> TopicClusteringService:
 
 
 ServiceDep = Annotated[TopicClusteringService, Depends(_service)]
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
 def _opportunity_read(cluster: TopicCluster, members) -> OpportunityRead:
@@ -89,6 +90,7 @@ def _opportunity_read(cluster: TopicCluster, members) -> OpportunityRead:
 def list_opportunities(
     cycle_id: uuid.UUID,
     service: ServiceDep,
+    scope: ScopeDep,
     category: str | None = Query(default=None, description="Category slug, e.g. ai or academic"),
     status: str | None = Query(default=None),
     min_score: float | None = Query(default=None, ge=0, le=100),
@@ -117,6 +119,13 @@ def list_opportunities(
     items: list[OpportunityRead] = []
     for cluster in clusters:
         cluster_members = members_by_cluster.get(cluster.id, [])
+        if scope.is_scoped:
+            # A cluster is always single-category: keep only clusters whose
+            # member topics belong to the caller's categories.
+            allowed = set(scope.allowed_ids or [])
+            cluster_categories = {member.category_id for member in cluster_members}
+            if not cluster_categories or not cluster_categories.issubset(allowed):
+                continue
         opportunity = _opportunity_read(cluster, cluster_members)
         if category and opportunity.category_slug != category:
             continue
@@ -128,12 +137,13 @@ def list_opportunities(
 
 
 @router.get("/opportunities/{cluster_id}", response_model=OpportunityRead)
-def get_opportunity(cluster_id: uuid.UUID, service: ServiceDep) -> OpportunityRead:
+def get_opportunity(cluster_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> OpportunityRead:
     repo = TopicClusterRepository(service.db)
     cluster = repo.get(cluster_id)
     if cluster is None:
         raise NotFoundError("Topic cluster not found")
     members = repo.list_members([cluster.id])
+    assert_topic_ids_allowed(scope, service.db, [member.id for member in members])
     return _opportunity_read(cluster, members)
 
 
@@ -141,9 +151,14 @@ def get_opportunity(cluster_id: uuid.UUID, service: ServiceDep) -> OpportunityRe
 def rebuild_clusters(
     cycle_id: uuid.UUID,
     service: ServiceDep,
+    scope: ScopeDep,
     actor: str = Query(default="system", min_length=1, max_length=120),
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ClusterBuildRead:
+    # Rebuild deletes and recomputes every cluster of the cycle — a
+    # platform-wide operation that is not meaningful for a single category.
+    if scope.is_scoped:
+        raise PermissionDeniedError("Cluster rebuild is a platform-wide operation; ask a Super Admin.")
     result = service.rebuild(cycle_id, actor=actor)
     return ClusterBuildRead(**result.as_dict())
 
@@ -153,10 +168,14 @@ def merge_clusters(
     cluster_id: uuid.UUID,
     payload: ClusterMergeRequest,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> OpportunityRead:
+    repo = TopicClusterRepository(service.db)
+    member_ids = [cluster_id, *payload.source_cluster_ids]
+    assert_topic_ids_allowed(scope, service.db, (topic.id for topic in repo.list_members(member_ids)))
     cluster = service.merge(cluster_id, payload.source_cluster_ids, actor=payload.actor)
-    members = TopicClusterRepository(service.db).list_members([cluster.id])
+    members = repo.list_members([cluster.id])
     return _opportunity_read(cluster, members)
 
 
@@ -165,8 +184,10 @@ def split_cluster(
     cluster_id: uuid.UUID,
     payload: ClusterSplitRequest,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> OpportunityRead:
+    assert_topic_ids_allowed(scope, service.db, payload.topic_ids)
     _original, new_cluster = service.split(
         cluster_id,
         payload.topic_ids,

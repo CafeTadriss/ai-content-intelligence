@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import CategoryScope, get_category_scope, get_db, require_editor
 from app.core.errors import NotFoundError
 from app.domain.discovery import SOURCE_KEYS
 from app.models.catalog import Category
@@ -73,6 +73,7 @@ RunnerDep = Annotated[Callable[[uuid.UUID], None], Depends(build_runner)]
 RunRepositoryDep = Annotated[SourceDiscoveryRunRepository, Depends(build_run_repository)]
 FeedServiceDep = Annotated[RssFeedService, Depends(build_feed_service)]
 SourceRepositoryDep = Annotated[InputSourceRepository, Depends(build_source_repository)]
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
 def _active_category(service: DiscoverySettingsService, category_id: uuid.UUID) -> Category:
@@ -112,12 +113,16 @@ def _settings_read(
 
 
 @router.get("/settings", response_model=list[DiscoverySettingsRead])
-def list_settings(service: SettingsServiceDep) -> list[DiscoverySettingsRead]:
+def list_settings(service: SettingsServiceDep, scope: ScopeDep) -> list[DiscoverySettingsRead]:
+    if scope.is_scoped:
+        categories = service.categories.list(active_only=True, category_ids=scope.allowed_ids or [])
+        return [_settings_read(service, setting) for setting in service.list_for_categories(categories=categories)]
     return [_settings_read(service, setting) for setting in service.list_for_categories()]
 
 
 @router.get("/settings/{category_id}", response_model=DiscoverySettingsRead)
-def get_settings(category_id: uuid.UUID, service: SettingsServiceDep) -> DiscoverySettingsRead:
+def get_settings(category_id: uuid.UUID, service: SettingsServiceDep, scope: ScopeDep) -> DiscoverySettingsRead:
+    scope.assert_allowed(category_id)
     category = _active_category(service, category_id)
     return _settings_read(service, service.get_or_create(category))
 
@@ -127,7 +132,11 @@ def update_settings(
     category_id: uuid.UUID,
     payload: DiscoverySettingsUpdate,
     service: SettingsServiceDep,
+    scope: ScopeDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> DiscoverySettingsRead:
+    # Managers of the category configure their own discovery settings.
+    scope.assert_allowed(category_id)
     category = _active_category(service, category_id)
     return _settings_read(service, service.update(category, payload))
 
@@ -153,9 +162,19 @@ def create_run(
     background_tasks: BackgroundTasks,
     service: DiscoveryServiceDep,
     runner: RunnerDep,
+    scope: ScopeDep,
 ) -> SourceDiscoveryRunRead:
+    category_ids = list(payload.category_ids)
+    if scope.is_scoped:
+        # Scoped managers only ever trigger runs for their own categories;
+        # an empty payload means "all categories", which is narrowed to scope.
+        if category_ids:
+            for category_id in category_ids:
+                scope.assert_allowed(category_id)
+        else:
+            category_ids = scope.allowed_ids or []
     run = service.create_run(
-        category_ids=payload.category_ids,
+        category_ids=category_ids,
         sources=payload.sources,
         trigger=payload.trigger,
     )
@@ -194,11 +213,22 @@ def list_run_sources(
 @router.get("/rss-feeds", response_model=Page[RssFeedRead])
 def list_rss_feeds(
     service: FeedServiceDep,
+    scope: ScopeDep,
     category_id: uuid.UUID | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[RssFeedRead]:
-    items, total = service.list(category_id=category_id, limit=limit, offset=offset)
+    if scope.is_scoped:
+        if category_id is not None:
+            scope.assert_allowed(category_id)
+        items, total = service.feeds.list(
+            category_id=category_id,
+            category_ids=scope.allowed_ids or [],
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        items, total = service.list(category_id=category_id, limit=limit, offset=offset)
     return Page[RssFeedRead](
         items=[RssFeedRead.model_validate(item) for item in items],
         total=total,
@@ -208,7 +238,8 @@ def list_rss_feeds(
 
 
 @router.post("/rss-feeds", response_model=RssFeedRead, status_code=201)
-def create_rss_feed(payload: RssFeedCreate, service: FeedServiceDep) -> RssFeedRead:
+def create_rss_feed(payload: RssFeedCreate, service: FeedServiceDep, scope: ScopeDep) -> RssFeedRead:
+    scope.assert_allowed(payload.category_id)
     return RssFeedRead.model_validate(service.create(payload))
 
 
@@ -217,19 +248,31 @@ def update_rss_feed(
     feed_id: uuid.UUID,
     payload: RssFeedUpdate,
     service: FeedServiceDep,
+    scope: ScopeDep,
 ) -> RssFeedRead:
+    feed = service.feeds.get(feed_id)
+    if feed is None:
+        raise NotFoundError("RSS feed not found")
+    scope.assert_allowed(feed.category_id)
     return RssFeedRead.model_validate(service.update(feed_id, payload))
 
 
 @router.delete("/rss-feeds/{feed_id}", status_code=204)
-def delete_rss_feed(feed_id: uuid.UUID, service: FeedServiceDep) -> Response:
+def delete_rss_feed(feed_id: uuid.UUID, service: FeedServiceDep, scope: ScopeDep) -> Response:
+    feed = service.feeds.get(feed_id)
+    if feed is None:
+        raise NotFoundError("RSS feed not found")
+    scope.assert_allowed(feed.category_id)
     service.delete(feed_id)
     return Response(status_code=204)
 
 
 @router.get("/schedule", response_model=ScheduleOverviewRead)
-def schedule_overview(service: SettingsServiceDep) -> ScheduleOverviewRead:
+def schedule_overview(service: SettingsServiceDep, scope: ScopeDep) -> ScheduleOverviewRead:
     entries = service.schedule_overview()
+    if scope.is_scoped:
+        allowed = set(scope.allowed_ids or [])
+        entries = [entry for entry in entries if entry.get("category_id") in allowed]
     return ScheduleOverviewRead(categories=[ScheduleCategoryRead(**entry) for entry in entries])
 
 
@@ -238,7 +281,10 @@ def run_due_now(
     service: SettingsServiceDep,
     background_tasks: BackgroundTasks,
     runner: RunnerDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> RunDueResponse:
+    # Scheduler-equivalent trigger: executes every due setting regardless of
+    # caller scope; each run only touches its own category's data.
     runs, skipped = run_due(service.db)
     for run in runs:
         background_tasks.add_task(runner, run.id)

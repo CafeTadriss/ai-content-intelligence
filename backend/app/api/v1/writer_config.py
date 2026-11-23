@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_admin
 from app.core.config import get_settings
 from app.prompts import WRITERS_ROOT, read_writer_prompt
 from app.services.runtime_settings import LIMIT_BOUNDS, RuntimeSettingsService
@@ -143,6 +143,7 @@ def get_runtime_limits(db: Annotated[Session, Depends(get_db)]) -> RuntimeLimits
 def update_runtime_limits(
     payload: RuntimeLimitsUpdate,
     db: Annotated[Session, Depends(get_db)],
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> RuntimeLimitsRead:
     from app.core.errors import BusinessRuleError
 

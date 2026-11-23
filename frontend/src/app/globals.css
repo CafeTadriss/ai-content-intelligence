@@ -2520,3 +2520,223 @@ fieldset.source-set > legend {
   flex-direction: column;
   gap: 0.2rem;
 }
+
+/* ------------------------------------------------------------- authentication */
+
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 2rem 1.15rem;
+  background:
+    radial-gradient(900px 420px at 15% -10%, rgba(15, 107, 82, 0.14), transparent 62%),
+    radial-gradient(760px 380px at 90% 110%, rgba(242, 193, 78, 0.16), transparent 60%),
+    var(--paper);
+}
+
+.auth-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.6rem 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding-bottom: 0.9rem;
+  margin-bottom: 0.15rem;
+  border-bottom: 1px dashed var(--line);
+}
+
+.auth-brand strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.auth-brand .brand-mark {
+  width: 46px;
+  height: 46px;
+}
+
+.auth-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.auth-actions .button {
+  flex: 1;
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 0.2rem;
+}
+
+.auth-footnote {
+  margin: 0;
+  text-align: center;
+  line-height: 1.8;
+}
+
+.auth-image-placeholder {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* ------------------------------------------------------------- sidebar user */
+
+.sidebar-foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.55rem;
+}
+
+.sidebar-user {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.sidebar-user-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 0;
+}
+
+.sidebar-user-copy strong {
+  font-size: 0.84rem;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-user-copy .muted {
+  color: rgba(233, 242, 238, 0.6);
+  overflow-wrap: anywhere;
+}
+
+.sidebar-user-scope {
+  margin: 0;
+  color: rgba(233, 242, 238, 0.6);
+}
+
+.sidebar-logout {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  border-color: rgba(233, 242, 238, 0.24);
+  color: rgba(233, 242, 238, 0.86);
+}
+
+.sidebar-logout:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(233, 242, 238, 0.4);
+  color: #ffffff;
+}
+
+/* ------------------------------------------------------------- admin buckets */
+
+.bucket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bucket-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.9fr) minmax(60px, 1.4fr) 3.2rem;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+}
+
+.bucket-row > span:first-child {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.bucket-row strong {
+  text-align: end;
+  font-weight: 700;
+}
+
+.bucket-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #ece9df;
+  overflow: hidden;
+}
+
+.bucket-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--line);
+}
+
+@media (max-width: 860px) {
+  .sidebar-foot {
+    display: flex;
+  }
+
+  .sidebar-user {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .sidebar-logout {
+    margin-inline-start: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .auth-card {
+    padding: 1.25rem 1.1rem;
+  }
+
+  .bucket-row {
+    grid-template-columns: minmax(80px, 1fr) minmax(50px, 1fr) 2.6rem;
+  }
+}
+
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}

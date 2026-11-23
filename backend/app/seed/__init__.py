@@ -1,8 +1,9 @@
-"""Idempotent seeding of initial categories, keywords, courses and prompts."""
+"""Idempotent seeding of initial categories, keywords, courses, prompts and users."""
 
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -143,6 +144,82 @@ def seed_catalog(db: Session) -> SeedStats:
     return stats
 
 
+def seed_initial_users(db: Session) -> dict[str, object]:
+    """Seed the three initial accounts from the environment (never from code).
+
+    Requires ``AUTH_SEED_INITIAL_USERS=true`` and the matching env pairs:
+
+    * ``AUTH_BOOTSTRAP_ADMIN_EMAIL`` / ``AUTH_BOOTSTRAP_ADMIN_PASSWORD``
+      → super admin (role ``admin``, unrestricted).
+    * ``AUTH_SEED_AI_MANAGER_EMAIL`` / ``AUTH_SEED_AI_MANAGER_PASSWORD``
+      → editor scoped to the ``ai`` category.
+    * ``AUTH_SEED_ACADEMIC_MANAGER_EMAIL`` / ``AUTH_SEED_ACADEMIC_MANAGER_PASSWORD``
+      → editor scoped to the ``academic`` category.
+
+    Seeded accounts start with ``must_change_password=True``. Idempotent:
+    existing users are never modified. Missing pairs are skipped with a log
+    line; nothing is invented.
+    """
+    import os
+
+    from app.models.enums import UserRole
+    from app.services.auth import AuthService
+
+    enabled = os.environ.get("AUTH_SEED_INITIAL_USERS", "").strip().lower() in {"1", "true", "yes"}
+    if not enabled:
+        return {"seed_initial_users": "skipped"}
+
+    def _pair(prefix: str) -> tuple[str, str] | None:
+        email = (os.environ.get(f"{prefix}_EMAIL") or "").strip()
+        password_var = f"{prefix}_PASSWORD"
+        password = os.environ.get(password_var) or ""
+        if not email or not password:
+            logger.info("initial_user_seed_missing_env", extra={"extra_fields": {"prefix": prefix}})
+            return None
+        return email, password
+
+    created: list[str] = []
+    skipped: list[str] = []
+    service = AuthService(db)
+
+    category_by_slug = {slug: db.scalar(select(Category).where(Category.slug == slug)) for slug in ("ai", "academic")}
+
+    accounts: list[tuple[str, str, str, list[uuid.UUID], str]] = []
+    admin = _pair("AUTH_BOOTSTRAP_ADMIN")
+    if admin is not None:
+        accounts.append((*admin, UserRole.ADMIN.value, [], "مدیر ارشد سیستم"))
+    ai_manager = _pair("AUTH_SEED_AI_MANAGER")
+    if ai_manager is not None and category_by_slug.get("ai") is not None:
+        accounts.append((*ai_manager, UserRole.EDITOR.value, [category_by_slug["ai"].id], "مسئول دسته هوش مصنوعی"))
+    academic_manager = _pair("AUTH_SEED_ACADEMIC_MANAGER")
+    if academic_manager is not None and category_by_slug.get("academic") is not None:
+        accounts.append(
+            (
+                *academic_manager,
+                UserRole.EDITOR.value,
+                [category_by_slug["academic"].id],
+                "مسئول دسته آکادمیک",
+            )
+        )
+
+    for email, password, role, category_ids, full_name in accounts:
+        if service.get_by_email(email) is not None:
+            skipped.append(email)
+            continue
+        service.register(
+            email=email,
+            password=password,
+            role=role,
+            full_name=full_name,
+            actor="seed",
+            category_ids=category_ids,
+            must_change_password=True,
+        )
+        created.append(email)
+
+    return {"seed_initial_users": "ok", "created": created, "skipped_existing": skipped}
+
+
 def seed_all(db: Session) -> SeedStats:
     stats = seed_catalog(db)
 
@@ -158,6 +235,9 @@ def seed_all(db: Session) -> SeedStats:
         stats.prompt_templates_updated = prompt_stats.updated
         stats.details["prompt_templates_total"] = prompt_stats.total
 
+    users_stats = seed_initial_users(db)
+    stats.details.update({key: str(value) for key, value in users_stats.items()})
+
     return stats
 
 
@@ -166,4 +246,4 @@ def run_seed() -> SeedStats:
         return seed_all(db)
 
 
-__all__ = ["SeedStats", "run_seed", "seed_all", "seed_catalog"]
+__all__ = ["SeedStats", "run_seed", "seed_all", "seed_catalog", "seed_initial_users"]

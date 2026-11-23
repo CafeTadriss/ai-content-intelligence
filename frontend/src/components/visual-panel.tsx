@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Badge, Field, InlineAlert, SectionCard } from "@/components/ui";
-import { apiGet, apiPatch, apiPost, apiPostForm, downloadUrl, errorMessage } from "@/lib/api";
+import { AuthenticatedImage } from "@/components/authenticated-image";
+import { apiGet, apiPatch, apiPost, apiPostForm, errorMessage } from "@/lib/api";
 import { faDate, faNumber, labelOf, statusTone } from "@/lib/format";
 import type { ImageAsset, VisualBrief } from "@/lib/types";
 
@@ -232,8 +233,8 @@ export function VisualPanel({ itemId }: { itemId: string }) {
         <ul className="asset-grid">
           {assets.map((asset) => (
             <li key={asset.id} className="asset-card">
-              <img
-                src={downloadUrl(`/assets/${asset.id}/file`)}
+              <AuthenticatedImage
+                path={`/assets/${asset.id}/file`}
                 alt={asset.original_filename ?? "تصویر محتوا"}
                 className="asset-thumb"
               />

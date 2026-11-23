@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import CategoryScope, get_category_scope, get_db
 from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.catalog import Category
 from app.schemas.common import Page
@@ -36,6 +36,7 @@ def build_service(db: Annotated[Session, Depends(get_db)]) -> ManualInputService
 
 
 ServiceDep = Annotated[ManualInputService, Depends(build_service)]
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
 def _resolve_category(service: ManualInputService, category_id: uuid.UUID) -> Category:
@@ -55,25 +56,31 @@ def _response(service: ManualInputService, outcome: IngestOutcome) -> InputSourc
 
 
 @router.post("/web", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_web(payload: ManualWebInput, service: ServiceDep) -> InputSourceIngestResponse:
+def ingest_web(payload: ManualWebInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+    scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
     return _response(service, service.ingest_web(payload, category))
 
 
 @router.post("/youtube", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_youtube(payload: ManualYouTubeInput, service: ServiceDep) -> InputSourceIngestResponse:
+def ingest_youtube(payload: ManualYouTubeInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+    scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
     return _response(service, service.ingest_youtube(payload, category))
 
 
 @router.post("/text", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_text(payload: ManualTextInput, service: ServiceDep) -> InputSourceIngestResponse:
+def ingest_text(payload: ManualTextInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+    scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
     return _response(service, service.ingest_text(payload, category))
 
 
 @router.post("/text/batch", response_model=ManualTextBatchResponse, status_code=201)
-def ingest_text_batch(payload: ManualTextBatchInput, service: ServiceDep) -> ManualTextBatchResponse:
+def ingest_text_batch(payload: ManualTextBatchInput, service: ServiceDep, scope: ScopeDep) -> ManualTextBatchResponse:
+    # Fail fast before any ingestion when a target category is out of scope.
+    for item in payload.items:
+        scope.assert_allowed(item.category_id)
     category_by_id: dict[uuid.UUID, Category] = {}
     for item in payload.items:
         if item.category_id in category_by_id:
@@ -87,6 +94,7 @@ def ingest_text_batch(payload: ManualTextBatchInput, service: ServiceDep) -> Man
 @router.post("/pdf", response_model=InputSourceIngestResponse, status_code=201)
 def ingest_pdf(
     service: ServiceDep,
+    scope: ScopeDep,
     file: Annotated[UploadFile, File(description="PDF file to store and extract")],
     category_id: Annotated[uuid.UUID, Form()],
     title: Annotated[str | None, Form()] = None,
@@ -94,6 +102,7 @@ def ingest_pdf(
     # Repeated multipart fields are accepted; comma-separated values are also split.
     tags: Annotated[list[str] | None, Form()] = None,
 ) -> InputSourceIngestResponse:
+    scope.assert_allowed(category_id)
     category = _resolve_category(service, category_id)
 
     raw_tags: list[str] = []
@@ -139,6 +148,7 @@ def input_source_stats(service: ServiceDep) -> InputSourceStats:
 @router.get("", response_model=Page[InputContract])
 def list_inputs(
     service: ServiceDep,
+    scope: ScopeDep,
     source_type: str | None = None,
     input_method: str | None = None,
     category_id: uuid.UUID | None = None,
@@ -147,15 +157,29 @@ def list_inputs(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[InputContract]:
-    items, total = service.list_sources(
-        source_type=source_type,
-        input_method=input_method,
-        category_id=category_id,
-        processing_status=processing_status,
-        search=q,
-        limit=limit,
-        offset=offset,
-    )
+    if scope.is_scoped:
+        if category_id is not None:
+            scope.assert_allowed(category_id)
+        items, total = service.list_sources(
+            source_type=source_type,
+            input_method=input_method,
+            category_id=category_id,
+            category_ids=scope.allowed_ids or [],
+            processing_status=processing_status,
+            search=q,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        items, total = service.list_sources(
+            source_type=source_type,
+            input_method=input_method,
+            category_id=category_id,
+            processing_status=processing_status,
+            search=q,
+            limit=limit,
+            offset=offset,
+        )
     return Page[InputContract](
         items=[service.build_contract(item) for item in items],
         total=total,
@@ -165,15 +189,20 @@ def list_inputs(
 
 
 @router.get("/{source_id}", response_model=InputContract)
-def get_input(source_id: uuid.UUID, service: ServiceDep) -> InputContract:
+def get_input(source_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> InputContract:
     source = service.get_source(source_id)
     if source is None:
         raise NotFoundError("Input source not found")
+    scope.assert_allowed(source.category_id)
     return service.build_contract(source)
 
 
 @router.post("/{source_id}/retry", response_model=InputSourceIngestResponse)
-def retry_input(source_id: uuid.UUID, service: ServiceDep) -> InputSourceIngestResponse:
+def retry_input(source_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+    source = service.get_source(source_id)
+    if source is None:
+        raise NotFoundError("Input source not found")
+    scope.assert_allowed(source.category_id)
     return _response(service, service.retry(source_id))
 
 

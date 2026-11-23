@@ -13,7 +13,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_admin, require_editor
+from app.api.deps import CategoryScope, assert_topic_allowed, get_category_scope, get_db, require_admin, require_editor
+from app.models.content import ContentItem
+from app.models.intelligence import ImageAsset, VisualBrief
 from app.schemas.visual import (
     ImageAssetRead,
     ImageGuidelineCreate,
@@ -37,6 +39,41 @@ def _service(db: Annotated[Session, Depends(get_db)]) -> VisualService:
 
 
 ServiceDep = Annotated[VisualService, Depends(_service)]
+
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
+
+
+def _assert_item_allowed(scope: CategoryScope, db: Session, item_id: uuid.UUID) -> None:
+    """Scope check against the content item's topic.
+
+    A missing item is left to the service (which raises ``NotFoundError``) so
+    anonymous-scoped confusion between 403/404 stays consistent.
+    """
+    if not scope.is_scoped:
+        return
+    item = db.get(ContentItem, item_id)
+    if item is None:
+        return
+    assert_topic_allowed(scope, db, item.topic_id)
+
+
+def _assert_brief_allowed(scope: CategoryScope, db: Session, brief_id: uuid.UUID) -> None:
+    """Resolve the brief's topic and enforce the caller's category scope."""
+    if not scope.is_scoped:
+        return
+    brief = db.get(VisualBrief, brief_id)
+    if brief is None:
+        return
+    assert_topic_allowed(scope, db, brief.topic_id)
+
+
+def _assert_asset_allowed(scope: CategoryScope, db: Session, asset_id: uuid.UUID) -> None:
+    if not scope.is_scoped:
+        return
+    asset = db.get(ImageAsset, asset_id)
+    if asset is None:
+        return
+    _assert_brief_allowed(scope, db, asset.visual_brief_id)
 
 
 def _brief_read(brief) -> VisualBriefRead:
@@ -86,19 +123,23 @@ def create_visual_brief(
     item_id: uuid.UUID,
     payload: VisualBriefCreate,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> VisualBriefRead:
+    _assert_item_allowed(scope, service.db, item_id)
     brief = service.create_brief(item_id, actor=payload.actor, placement=payload.placement)
     return _brief_read(brief)
 
 
 @router.get("/content-items/{item_id}/visual-briefs", response_model=list[VisualBriefRead])
-def list_visual_briefs(item_id: uuid.UUID, service: ServiceDep) -> list[VisualBriefRead]:
+def list_visual_briefs(item_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> list[VisualBriefRead]:
+    _assert_item_allowed(scope, service.db, item_id)
     return [_brief_read(brief) for brief in service.list_briefs_for_item(item_id)]
 
 
 @router.get("/visual-briefs/{brief_id}", response_model=VisualBriefRead)
-def get_visual_brief(brief_id: uuid.UUID, service: ServiceDep) -> VisualBriefRead:
+def get_visual_brief(brief_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> VisualBriefRead:
+    _assert_brief_allowed(scope, service.db, brief_id)
     return _brief_read(service.get_brief(brief_id))
 
 
@@ -107,8 +148,10 @@ def update_visual_prompt(
     brief_id: uuid.UUID,
     payload: VisualPromptUpdate,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> VisualBriefRead:
+    _assert_brief_allowed(scope, service.db, brief_id)
     brief = service.update_prompt(brief_id, payload.prompt_text, actor=payload.actor)
     return _brief_read(brief)
 
@@ -118,9 +161,11 @@ def approve_visual_prompt(
     brief_id: uuid.UUID,
     payload: VisualPromptApprove,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> VisualBriefRead:
     """Approve a prompt. Nothing is generated at this step."""
+    _assert_brief_allowed(scope, service.db, brief_id)
     brief = service.approve_prompt(
         brief_id,
         approved_prompt=payload.approved_prompt,
@@ -134,9 +179,11 @@ def generate_visual(
     brief_id: uuid.UUID,
     payload: VisualGenerateRequest,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ImageAssetRead:
     """Approve & Generate: generation runs with the exact approved prompt."""
+    _assert_brief_allowed(scope, service.db, brief_id)
     if payload.approved_prompt is not None:
         service.approve_prompt(
             brief_id,
@@ -154,11 +201,13 @@ def generate_visual(
 def upload_visual(
     brief_id: uuid.UUID,
     service: ServiceDep,
+    scope: ScopeDep,
     file: UploadFile = File(...),
     actor: str = Form(default="system"),
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ImageAssetRead:
     """Manual upload: a first-class alternative to provider generation."""
+    _assert_brief_allowed(scope, service.db, brief_id)
 
     data = file.file.read()
     content_type = file.content_type or ""
@@ -177,12 +226,14 @@ def upload_visual(
 
 
 @router.get("/content-items/{item_id}/assets", response_model=list[ImageAssetRead])
-def list_item_assets(item_id: uuid.UUID, service: ServiceDep) -> list[ImageAssetRead]:
+def list_item_assets(item_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> list[ImageAssetRead]:
+    _assert_item_allowed(scope, service.db, item_id)
     return [_asset_read(asset) for asset in service.list_assets(item_id)]
 
 
 @router.get("/assets/{asset_id}", response_model=ImageAssetRead)
-def get_asset(asset_id: uuid.UUID, service: ServiceDep) -> ImageAssetRead:
+def get_asset(asset_id: uuid.UUID, service: ServiceDep, scope: ScopeDep) -> ImageAssetRead:
+    _assert_asset_allowed(scope, service.db, asset_id)
     return _asset_read(service.get_asset(asset_id))
 
 
@@ -190,15 +241,18 @@ def get_asset(asset_id: uuid.UUID, service: ServiceDep) -> ImageAssetRead:
 def select_asset(
     asset_id: uuid.UUID,
     service: ServiceDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ImageAssetRead:
+    _assert_asset_allowed(scope, service.db, asset_id)
     return _asset_read(service.select_asset(asset_id))
 
 
 @router.get("/assets/{asset_id}/file")
-def download_asset(asset_id: uuid.UUID, service: ServiceDep):
+def download_asset(asset_id: uuid.UUID, service: ServiceDep, scope: ScopeDep):
     from fastapi import Response
 
+    _assert_asset_allowed(scope, service.db, asset_id)
     asset = service.get_asset(asset_id)
     data = service.read_asset_file(asset_id)
     return Response(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
@@ -78,6 +79,26 @@ class KeywordService:
     ) -> tuple[list[Keyword], int]:
         return self.repo.list(
             category_id=category_id,
+            is_active=is_active,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    def list_scoped(
+        self,
+        category_ids: Sequence[uuid.UUID],
+        *,
+        category_id: uuid.UUID | None = None,
+        is_active: bool | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[Keyword], int]:
+        """List keywords restricted to a set of category ids (RBAC scope)."""
+        return self.repo.list(
+            category_id=category_id,
+            category_ids=list(category_ids),
             is_active=is_active,
             search=search,
             limit=limit,

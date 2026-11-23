@@ -1,8 +1,10 @@
 """API v1 router aggregation."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.api.deps import require_authentication
 from app.api.v1 import (
+    admin,
     approvals,
     auth,
     categories,
@@ -23,7 +25,7 @@ from app.api.v1 import (
     writer_config,
 )
 
-api_router = APIRouter(prefix="/api/v1")
+api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authentication)])
 api_router.include_router(categories.router)
 api_router.include_router(keywords.router)
 api_router.include_router(courses.router)
@@ -38,6 +40,7 @@ api_router.include_router(approvals.router)
 api_router.include_router(opportunities.router)
 api_router.include_router(visual.router)
 api_router.include_router(auth.router)
+api_router.include_router(admin.router)
 api_router.include_router(selections.router)
 api_router.include_router(research.router)
 api_router.include_router(content.router)

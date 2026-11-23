@@ -15,10 +15,17 @@ class CategoryRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def list(self, *, active_only: bool = False) -> list[Category]:
+    def list(
+        self,
+        *,
+        active_only: bool = False,
+        category_ids: Sequence[uuid.UUID] | None = None,
+    ) -> list[Category]:
         stmt = select(Category).order_by(Category.name)
         if active_only:
             stmt = stmt.where(Category.is_active.is_(True))
+        if category_ids is not None:
+            stmt = stmt.where(Category.id.in_(list(category_ids)))
         return list(self.db.scalars(stmt))
 
     def get(self, category_id: uuid.UUID) -> Category | None:
@@ -44,6 +51,7 @@ class KeywordRepository:
         self,
         *,
         category_id: uuid.UUID | None = None,
+        category_ids: Sequence[uuid.UUID] | None = None,
         is_active: bool | None = None,
         search: str | None = None,
         limit: int = 100,
@@ -52,6 +60,8 @@ class KeywordRepository:
         filters = []
         if category_id is not None:
             filters.append(Keyword.category_id == category_id)
+        if category_ids is not None:
+            filters.append(Keyword.category_id.in_(list(category_ids)))
         if is_active is not None:
             filters.append(Keyword.is_active.is_(is_active))
         if search:

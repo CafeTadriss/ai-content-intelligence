@@ -13,7 +13,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_editor, require_reviewer
+from app.api.deps import (
+    CategoryScope,
+    assert_topic_allowed,
+    get_category_scope,
+    get_db,
+    require_editor,
+    require_reviewer,
+)
 from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.content import ContentItem, ContentPackage, QualityCheck
 from app.models.enums import ContentChannel, ContentItemStatus, ContentReviewDecision, WorkflowType
@@ -73,6 +80,7 @@ def _dashboard_service(db: Annotated[Session, Depends(get_db)]) -> DashboardServ
 
 
 DashboardServiceDep = Annotated[DashboardService, Depends(_dashboard_service)]
+ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
 def _quality_read(check: QualityCheck) -> QualityCheckRead:
@@ -234,16 +242,18 @@ def get_content_progress(
 
 
 @router.get("/cycles/{cycle_id}/content/packages", response_model=list[ContentPackageRead])
-def list_content_packages(cycle_id: uuid.UUID, repo: ContentRepoDep) -> list[ContentPackageRead]:
+def list_content_packages(cycle_id: uuid.UUID, repo: ContentRepoDep, scope: ScopeDep) -> list[ContentPackageRead]:
     if DiscoveryCycleRepository(repo.db).get(cycle_id) is None:
         raise NotFoundError("Discovery cycle not found")
-    return [_package_read(package) for package in repo.list_packages(cycle_id)]
+    packages = repo.list_packages(cycle_id, category_ids=scope.allowed_ids if scope.is_scoped else None)
+    return [_package_read(package) for package in packages]
 
 
 @router.get("/cycles/{cycle_id}/content/items", response_model=ContentItemPage)
 def list_content_items(
     cycle_id: uuid.UUID,
     repo: ContentRepoDep,
+    scope: ScopeDep,
     channel: ContentChannel | None = Query(default=None),
     category: Literal["ai", "academic"] | None = Query(default=None),
     status: str | None = Query(default=None),
@@ -257,6 +267,7 @@ def list_content_items(
         cycle_id=cycle_id,
         channel=channel.value if channel else None,
         category_slug=category,
+        category_ids=scope.allowed_ids if scope.is_scoped else None,
         status=status,
         topic_id=topic_id,
         limit=limit,
@@ -271,10 +282,11 @@ def list_content_items(
 
 
 @router.get("/content/items/{item_id}", response_model=ContentItemRead)
-def get_content_item(item_id: uuid.UUID, repo: ContentRepoDep) -> ContentItemRead:
+def get_content_item(item_id: uuid.UUID, repo: ContentRepoDep, scope: ScopeDep) -> ContentItemRead:
     item = repo.get_item(item_id)
     if item is None:
         raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, repo.db, item.topic_id)
     return _item_read(item)
 
 
@@ -283,11 +295,13 @@ def edit_content_item(
     item_id: uuid.UUID,
     payload: ContentEditRequest,
     repo: ContentRepoDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> ContentItemRead:
     item = repo.get_item(item_id)
     if item is None:
         raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, repo.db, item.topic_id)
     if item.status == ContentItemStatus.APPROVED.value:
         raise BusinessRuleError("Approved content cannot be edited; start a new review cycle first.")
     if payload.title is None and payload.body is None:
@@ -311,6 +325,7 @@ def request_content_revision(
     item_id: uuid.UUID,
     payload: ContentRevisionRequest,
     db: Annotated[Session, Depends(get_db)],
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ContentItemRead:
     """Snapshot the current version and regenerate once with the feedback.
@@ -319,8 +334,13 @@ def request_content_revision(
     the only path forward.
     """
 
+    from app.repositories.content import ContentRepository
     from app.services.revision import RevisionService
 
+    item = ContentRepository(db).get_item(item_id)
+    if item is None:
+        raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, db, item.topic_id)
     item = RevisionService(db).request_revision(
         item_id,
         feedback=payload.feedback,
@@ -361,11 +381,13 @@ def review_content_item(
     item_id: uuid.UUID,
     payload: ContentReviewRequest,
     repo: ContentRepoDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ContentItemRead:
     item = repo.get_item(item_id)
     if item is None:
         raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, repo.db, item.topic_id)
     allowed_statuses = {
         ContentItemStatus.REVIEW.value,
         ContentItemStatus.GENERATED.value,
@@ -409,6 +431,7 @@ def confirm_publication(
     item_id: uuid.UUID,
     payload: PublicationConfirmRequest,
     repo: ContentRepoDep,
+    scope: ScopeDep,
     _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> ContentItemRead:
     """Explicit external-publication confirmation.
@@ -423,6 +446,7 @@ def confirm_publication(
     item = repo.get_item(item_id)
     if item is None:
         raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, repo.db, item.topic_id)
     if item.status != ContentItemStatus.APPROVED.value:
         raise BusinessRuleError(
             "Only approved content can be confirmed as published.",
@@ -447,14 +471,22 @@ def confirm_publication(
 
 
 @router.post("/content/items/{item_id}/quality-check", response_model=QualityCheckRead)
-def check_content_item(item_id: uuid.UUID, service: QualityServiceDep) -> QualityCheckRead:
+def check_content_item(item_id: uuid.UUID, service: QualityServiceDep, scope: ScopeDep) -> QualityCheckRead:
+    from app.repositories.content import ContentRepository
+
+    item = ContentRepository(service.db).get_item(item_id)
+    if item is None:
+        raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, service.db, item.topic_id)
     return _quality_read(service.run_item(item_id))
 
 
 @router.get("/content/items/{item_id}/quality-checks", response_model=list[QualityCheckRead])
-def list_item_quality_checks(item_id: uuid.UUID, repo: ContentRepoDep) -> list[QualityCheckRead]:
-    if repo.get_item(item_id) is None:
+def list_item_quality_checks(item_id: uuid.UUID, repo: ContentRepoDep, scope: ScopeDep) -> list[QualityCheckRead]:
+    item = repo.get_item(item_id)
+    if item is None:
         raise NotFoundError("Content item not found")
+    assert_topic_allowed(scope, repo.db, item.topic_id)
     return [_quality_read(check) for check in repo.list_quality_checks(item_id)]
 
 
@@ -489,6 +521,7 @@ def get_cycle_dashboard(cycle_id: uuid.UUID, service: DashboardServiceDep) -> Da
 def export_content(
     cycle_id: uuid.UUID,
     db: Annotated[Session, Depends(get_db)],
+    scope: ScopeDep,
     format: Literal["json", "markdown", "csv"] = Query(default="json"),
     channel: ContentChannel | None = Query(default=None),
     status: str = Query(default="approved", description="Comma-separated statuses, or 'all'."),
@@ -502,6 +535,10 @@ def export_content(
         channel=channel.value if channel else None,
         statuses=statuses,
     )
+    if scope.is_scoped:
+        # Exports only ever contain content of the caller's categories.
+        allowed = set(scope.allowed_ids or [])
+        items = [item for item in items if item.topic and item.topic.category_id in allowed]
     payload = [
         {
             "id": str(item.id),

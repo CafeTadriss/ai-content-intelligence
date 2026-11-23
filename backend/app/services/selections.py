@@ -97,10 +97,19 @@ class SelectionService:
         except Exception:
             return dict(SELECTION_TARGETS[selection_type])
 
-    def get(self, cycle_id: uuid.UUID, selection_type: str) -> SelectionRead:
+    def get(
+        self,
+        cycle_id: uuid.UUID,
+        selection_type: str,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> SelectionRead:
         self._ensure_cycle(cycle_id)
         self._validate_type(selection_type)
         rows = self.selections.list_for_cycle(cycle_id, selection_type)
+        if category_ids is not None:
+            allowed = set(category_ids)
+            rows = [row for row in rows if row.category_id in allowed]
         topics = [
             SelectedTopicRead(
                 id=row.topic.id,

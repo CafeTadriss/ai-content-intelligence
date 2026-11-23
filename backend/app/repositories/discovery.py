@@ -70,6 +70,7 @@ class TopicRepository:
         *,
         cycle_id: uuid.UUID,
         category_id: uuid.UUID | None = None,
+        category_ids: Sequence[uuid.UUID] | None = None,
         status: str | None = None,
         statuses: Sequence[str] | None = None,
         search: str | None = None,
@@ -79,6 +80,8 @@ class TopicRepository:
         filters = [Topic.discovery_cycle_id == cycle_id]
         if category_id is not None:
             filters.append(Topic.category_id == category_id)
+        if category_ids is not None:
+            filters.append(Topic.category_id.in_(list(category_ids)))
         if status is not None:
             filters.append(Topic.status == status)
         if statuses:
@@ -101,8 +104,16 @@ class TopicRepository:
         )
         return list(self.db.scalars(stmt)), total
 
-    def list_for_cycle(self, cycle_id: uuid.UUID, *, with_sources: bool = False) -> list[Topic]:
+    def list_for_cycle(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        with_sources: bool = False,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> list[Topic]:
         stmt = select(Topic).where(Topic.discovery_cycle_id == cycle_id).order_by(Topic.title)
+        if category_ids is not None:
+            stmt = stmt.where(Topic.category_id.in_(category_ids))
         if with_sources:
             stmt = stmt.options(
                 selectinload(Topic.sources),
@@ -111,14 +122,22 @@ class TopicRepository:
             )
         return list(self.db.scalars(stmt))
 
-    def list_approved(self, cycle_id: uuid.UUID) -> list[Topic]:
+    def list_approved(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> list[Topic]:
+        filters = [
+            Topic.discovery_cycle_id == cycle_id,
+            Topic.status == TopicStatus.APPROVED.value,
+        ]
+        if category_ids is not None:
+            filters.append(Topic.category_id.in_(category_ids))
         return list(
             self.db.scalars(
                 select(Topic)
-                .where(
-                    Topic.discovery_cycle_id == cycle_id,
-                    Topic.status == TopicStatus.APPROVED.value,
-                )
+                .where(*filters)
                 .options(selectinload(Topic.category), selectinload(Topic.sources))
                 .order_by(Topic.title)
             )
@@ -328,9 +347,7 @@ class WorkflowRunRepository:
             else:
                 workflow.status = WorkflowStatus.FAILED.value
                 workflow.completed_at = datetime.now(UTC)
-                workflow.error_message = (
-                    f"Worker lease expired after {workflow.attempts} attempt(s); giving up."
-                )
+                workflow.error_message = f"Worker lease expired after {workflow.attempts} attempt(s); giving up."
                 failed += 1
         if requeued or failed:
             self.db.commit()

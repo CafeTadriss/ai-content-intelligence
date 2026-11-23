@@ -29,12 +29,20 @@ class ContentRepository:
             .options(selectinload(ContentPackage.items))
         )
 
-    def list_packages(self, cycle_id: uuid.UUID) -> list[ContentPackage]:
+    def list_packages(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> list[ContentPackage]:
+        filters = [Topic.discovery_cycle_id == cycle_id]
+        if category_ids is not None:
+            filters.append(Topic.category_id.in_(category_ids))
         return list(
             self.db.scalars(
                 select(ContentPackage)
                 .join(Topic, Topic.id == ContentPackage.topic_id)
-                .where(Topic.discovery_cycle_id == cycle_id)
+                .where(*filters)
                 .options(
                     selectinload(ContentPackage.items),
                     selectinload(ContentPackage.topic).selectinload(Topic.category),
@@ -76,6 +84,7 @@ class ContentRepository:
         cycle_id: uuid.UUID,
         channel: str | None = None,
         category_slug: str | None = None,
+        category_ids: Sequence[uuid.UUID] | None = None,
         status: str | None = None,
         topic_id: uuid.UUID | None = None,
         limit: int = 200,
@@ -88,6 +97,8 @@ class ContentRepository:
             filters.append(ContentItem.status == status)
         if topic_id:
             filters.append(ContentItem.topic_id == topic_id)
+        if category_ids is not None:
+            filters.append(Topic.category_id.in_(list(category_ids)))
         stmt = (
             select(ContentItem)
             .join(Topic, Topic.id == ContentItem.topic_id)

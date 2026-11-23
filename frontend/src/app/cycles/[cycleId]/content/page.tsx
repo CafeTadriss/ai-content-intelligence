@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard, StatCard } from "@/components/ui";
 import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
-import { apiGet, apiPost, downloadUrl, errorMessage } from "@/lib/api";
+import { apiDownload, apiGet, apiPost, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CHANNEL_ORDER, faNumber, labelOf, STATUS_LABELS, statusTone, truncate } from "@/lib/format";
 import type { ContentItem, ContentPackage, ContentProgress, Page, WorkflowStartResponse } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
@@ -81,6 +81,18 @@ export default function ContentPackagesPage() {
       setError(errorMessage(caught));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function exportContent(format: "json" | "markdown" | "csv", status: string, filename: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      // The export endpoint requires the bearer token, so it is fetched as a
+      // blob instead of a plain <a href> navigation.
+      await apiDownload(`/cycles/${cycleId}/export`, filename, { format, status });
+    } catch (caught) {
+      setError(errorMessage(caught));
     }
   }
 
@@ -214,9 +226,9 @@ export default function ContentPackagesPage() {
               <div className="filter-note">
                 <span className="muted small">خروجی برای بازبینی انسانی آماده است.</span>
                 <div className="export-links">
-                  <a className="text-link" href={downloadUrl(`/cycles/${cycleId}/export`, { format: "json", status: "all" })}>JSON</a>
-                  <a className="text-link" href={downloadUrl(`/cycles/${cycleId}/export`, { format: "markdown", status: "approved" })}>Markdown</a>
-                  <a className="text-link" href={downloadUrl(`/cycles/${cycleId}/export`, { format: "csv", status: "approved" })}>CSV</a>
+                  <button type="button" className="text-link link-button" onClick={() => exportContent("json", "all", `cycle-${cycleId}.json`)}>JSON</button>
+                  <button type="button" className="text-link link-button" onClick={() => exportContent("markdown", "approved", `cycle-${cycleId}.md`)}>Markdown</button>
+                  <button type="button" className="text-link link-button" onClick={() => exportContent("csv", "approved", `cycle-${cycleId}.csv`)}>CSV</button>
                 </div>
               </div>
             </div>

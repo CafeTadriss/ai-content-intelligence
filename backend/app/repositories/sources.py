@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -39,6 +40,7 @@ class InputSourceRepository:
         source_type: str | None = None,
         input_method: str | None = None,
         category_id: uuid.UUID | None = None,
+        category_ids: Sequence[uuid.UUID] | None = None,
         processing_status: str | None = None,
         search: str | None = None,
         limit: int = 20,
@@ -51,6 +53,8 @@ class InputSourceRepository:
             filters.append(InputSource.input_method == input_method)
         if category_id is not None:
             filters.append(InputSource.category_id == category_id)
+        if category_ids is not None:
+            filters.append(InputSource.category_id.in_(list(category_ids)))
         if processing_status is not None:
             filters.append(InputSource.processing_status == processing_status)
         if search:
@@ -65,6 +69,7 @@ class InputSourceRepository:
         cycle_id: uuid.UUID,
         *,
         category_id: uuid.UUID | None = None,
+        category_ids: list[uuid.UUID] | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[InputSource], int]:
@@ -73,6 +78,8 @@ class InputSourceRepository:
         filters = [condition]
         if category_id is not None:
             filters.append(InputSource.category_id == category_id)
+        if category_ids is not None:
+            filters.append(InputSource.category_id.in_(category_ids))
         total = int(self.db.scalar(select(func.count()).select_from(InputSource).where(*filters)) or 0)
         stmt = (
             select(InputSource)
@@ -181,12 +188,15 @@ class RssFeedRepository:
         self,
         *,
         category_id: uuid.UUID | None = None,
+        category_ids: Sequence[uuid.UUID] | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[RssFeed], int]:
         filters = []
         if category_id is not None:
             filters.append(RssFeed.category_id == category_id)
+        if category_ids is not None:
+            filters.append(RssFeed.category_id.in_(list(category_ids)))
 
         total = int(self.db.scalar(select(func.count()).select_from(RssFeed).where(*filters)) or 0)
         stmt = select(RssFeed).where(*filters).order_by(RssFeed.created_at.desc()).limit(limit).offset(offset)

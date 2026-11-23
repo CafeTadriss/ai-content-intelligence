@@ -221,13 +221,18 @@ class ApprovalService:
         self.db.commit()
         return self.status(cycle_id)
 
-    def status(self, cycle_id: uuid.UUID) -> ApprovalStatusRead:
+    def status(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> ApprovalStatusRead:
         cycle = self.cycles.get(cycle_id)
         if cycle is None:
             raise NotFoundError("Discovery cycle not found")
 
         required = self._required()
-        topics = self.topics.list_for_cycle(cycle_id)
+        topics = self.topics.list_for_cycle(cycle_id, category_ids=category_ids)
         approvals = self.approvals.list_for_cycle(cycle_id)
         approval_by_id = {approval.topic_id: approval for approval in approvals}
 

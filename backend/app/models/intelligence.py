@@ -104,6 +104,10 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     Passwords are stored as PBKDF2-HMAC-SHA256 hashes (``algorithm$iterations$
     salt$hash``); plaintext is never persisted. The role drives RBAC.
+
+    ``must_change_password`` forces a password change at first login for
+    seeded/bootstrapped accounts. ``categories`` scopes non-admin users to the
+    categories they manage; admins ignore the scope entirely.
     """
 
     __tablename__ = "users"
@@ -114,7 +118,37 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     full_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    category_links: Mapped[list[UserCategory]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+    @property
+    def category_ids(self) -> list[uuid.UUID]:
+        return [link.category_id for link in self.category_links]
+
+
+class UserCategory(Base, UUIDPrimaryKeyMixin):
+    """Category-scoping link: which categories a user may manage."""
+
+    __tablename__ = "user_categories"
+    __table_args__ = (
+        UniqueConstraint("user_id", "category_id", name="uq_user_categories_user_category"),
+        Index("ix_user_categories_user", "user_id"),
+        Index("ix_user_categories_category", "category_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("categories.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user: Mapped[User] = relationship(back_populates="category_links")
 
 
 class ImageProviderConfig(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -264,6 +298,7 @@ __all__ = [
     "PublicationStatus",
     "TopicCluster",
     "User",
+    "UserCategory",
     "VisualBrief",
     "VisualBriefStatus",
 ]

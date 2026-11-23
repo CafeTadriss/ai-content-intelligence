@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_editor
 from app.schemas.catalog import CourseCreate, CourseRead, CourseUpdate
 from app.schemas.common import Page
 from app.services.catalog import CourseService
@@ -48,7 +48,11 @@ def list_courses(
 
 
 @router.post("", response_model=CourseRead, status_code=201)
-def create_course(payload: CourseCreate, service: ServiceDep) -> object:
+def create_course(
+    payload: CourseCreate,
+    service: ServiceDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
+) -> object:
     return service.create(payload)
 
 
@@ -58,5 +62,10 @@ def get_course(course_id: uuid.UUID, service: ServiceDep) -> object:
 
 
 @router.patch("/{course_id}", response_model=CourseRead)
-def update_course(course_id: uuid.UUID, payload: CourseUpdate, service: ServiceDep) -> object:
+def update_course(
+    course_id: uuid.UUID,
+    payload: CourseUpdate,
+    service: ServiceDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
+) -> object:
     return service.update(course_id, payload)

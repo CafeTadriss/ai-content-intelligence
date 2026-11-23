@@ -83,12 +83,20 @@ class ResearchRepository:
         self.db.flush()
         return brief
 
-    def briefs_for_cycle(self, cycle_id: uuid.UUID) -> list[ResearchBrief]:
+    def briefs_for_cycle(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> list[ResearchBrief]:
+        filters = [Topic.discovery_cycle_id == cycle_id]
+        if category_ids is not None:
+            filters.append(Topic.category_id.in_(category_ids))
         return list(
             self.db.scalars(
                 select(ResearchBrief)
                 .join(Topic, Topic.id == ResearchBrief.topic_id)
-                .where(Topic.discovery_cycle_id == cycle_id)
+                .where(*filters)
                 .options(selectinload(ResearchBrief.topic))
                 .order_by(ResearchBrief.created_at.desc())
             )

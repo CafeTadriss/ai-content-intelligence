@@ -3,7 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const NAV_GROUPS = [
+import { useAuth } from "@/components/auth-provider";
+import { Badge } from "@/components/ui";
+import { roleLabel, roleTone } from "@/lib/auth";
+
+interface NavLink {
+  href: string;
+  label: string;
+  icon: string;
+}
+
+interface NavGroup {
+  title: string;
+  links: NavLink[];
+}
+
+const BASE_GROUPS: NavGroup[] = [
   {
     title: "نمای کلی",
     links: [{ href: "/", label: "داشبورد هفتگی", icon: "◈" }],
@@ -11,6 +26,10 @@ const NAV_GROUPS = [
   {
     title: "چرخه تولید",
     links: [{ href: "/cycles", label: "چرخه‌های محتوا", icon: "◷" }],
+  },
+  {
+    title: "میز کار دسته‌ها",
+    links: [{ href: "/manage", label: "دسته‌بندی‌های من", icon: "◫" }],
   },
   {
     title: "مدیریت داده",
@@ -35,6 +54,15 @@ const NAV_GROUPS = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { user, authEnabled, logout } = useAuth();
+
+  const groups: NavGroup[] = [...BASE_GROUPS];
+  if (user?.is_admin) {
+    groups.unshift({
+      title: "مدیریت سیستم",
+      links: [{ href: "/admin", label: "داشبورد مدیر ارشد", icon: "◆" }],
+    });
+  }
 
   return (
     <aside className="sidebar">
@@ -47,11 +75,14 @@ export function Sidebar() {
       </Link>
 
       <nav className="sidebar-nav" aria-label="ناوبری اصلی">
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div className="nav-group" key={group.title}>
             <p className="nav-title">{group.title}</p>
             {group.links.map((link) => {
-              const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+              const active =
+                link.href === "/"
+                  ? pathname === "/"
+                  : pathname === link.href || pathname.startsWith(`${link.href}/`);
               return (
                 <Link
                   key={link.href}
@@ -71,8 +102,32 @@ export function Sidebar() {
       </nav>
 
       <div className="sidebar-foot">
-        <span className="live-dot" />
-        <span>چرخه تولید هفتگی</span>
+        {user ? (
+          <div className="sidebar-user">
+            <div className="sidebar-user-copy">
+              <strong>{user.full_name || user.email}</strong>
+              <span className="muted small" dir="ltr">{user.email}</span>
+            </div>
+            <Badge tone={roleTone(user.role)}>{roleLabel(user.role)}</Badge>
+            {user.category_ids && !user.is_admin ? (
+              <p className="muted small sidebar-user-scope">
+                {user.category_ids.length > 0
+                  ? `${user.category_ids.length} دسته تحت مدیریت`
+                  : "بدون دسته تخصیص‌یافته"}
+              </p>
+            ) : null}
+            <button type="button" className="button button-ghost button-small sidebar-logout" onClick={logout}>
+              خروج
+            </button>
+          </div>
+        ) : (
+          <div className="sidebar-user">
+            <span className="live-dot" />
+            <span className="muted small">
+              {authEnabled ? "نشست نامعتبر" : "حالت توسعه (بدون احراز هویت)"}
+            </span>
+          </div>
+        )}
       </div>
     </aside>
   );

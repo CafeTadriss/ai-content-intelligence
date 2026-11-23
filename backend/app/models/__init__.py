@@ -14,6 +14,7 @@ from app.models.intelligence import (
     ImageProviderConfig,
     TopicCluster,
     User,
+    UserCategory,
     VisualBrief,
 )
 from app.models.research import ResearchBrief, ResearchRun, ResearchSource
@@ -57,6 +58,7 @@ __all__ = [
     "TopicCluster",
     "TopicSource",
     "User",
+    "UserCategory",
     "VisualBrief",
     "WorkflowRun",
 ]
