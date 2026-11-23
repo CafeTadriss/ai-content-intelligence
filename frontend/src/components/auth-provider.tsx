@@ -7,6 +7,15 @@ import type { ReactNode } from "react";
 import { Sidebar } from "@/components/sidebar";
 import { Field, InlineAlert, LoadingBlock } from "@/components/ui";
 import { ApiError, apiGet, apiPost, errorMessage } from "@/lib/api";
+
+// Routes that need no session: the login page and the public blog
+// (excluding the authenticated /blog/studio).
+function isPublicPath(pathname: string): boolean {
+  if (pathname === "/login") return true;
+  if (pathname === "/blog") return true;
+  return pathname.startsWith("/blog/") && !pathname.startsWith("/blog/studio");
+}
+
 import {
   type AuthUser,
   type LoginResponse,
@@ -118,8 +127,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const { user, authEnabled, loading, sessionError, refresh } = useAuth();
   const pathname = usePathname();
 
-  if (pathname === "/login") {
-    // The login page owns its own centered shell.
+  if (isPublicPath(pathname)) {
+    // The login page and the public blog own their own shells and need no session.
     return <>{children}</>;
   }
 

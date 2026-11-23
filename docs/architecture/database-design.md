@@ -21,9 +21,11 @@
 | `b8f2c5d9a104` | Input modules: `input_sources`, `category_discovery_settings`, `rss_feeds`, `source_discovery_runs`. |
 | `c3d7e1f4a920` | `CREATE EXTENSION vector` + `published_content` (pgvector 1536-d archive). |
 | `d4e8b2c7f910` | `runtime_settings` (key/value JSONB) for writer-config limits. |
-| `e8f1a2b3c4d5` (head) | Phase 1: `topic_clusters`, `audit_events`, `users`, `image_provider_configs`, `image_guidelines`, `visual_briefs`, `image_assets`, `content_plans`, `content_revisions`; `topics.cluster_id`; durable-queue columns on `workflow_runs` (attempts, max_attempts, claimed_by, claimed_at, heartbeat_at, idempotency_key); `research_briefs.validation_status` + `limitations`; `content_items.revision_count`, `publication_status`, `published_at`, `publication_reference`. |
+| `e8f1a2b3c4d5` | Phase 1: `topic_clusters`, `audit_events`, `users`, `image_provider_configs`, `image_guidelines`, `visual_briefs`, `image_assets`, `content_plans`, `content_revisions`; `topics.cluster_id`; durable-queue columns on `workflow_runs` (attempts, max_attempts, claimed_by, claimed_at, heartbeat_at, idempotency_key); `research_briefs.validation_status` + `limitations`; `content_items.revision_count`, `publication_status`, `published_at`, `publication_reference`. |
+| `b1c2d3e4f5a6` | Phase 2: `users.must_change_password`, `user_categories` (category-scoped RBAC). |
+| `c5f7a9b1d3e2` (head) | Phase 5: `blog_articles` (unique slug + content item, SEO fields, lifecycle, schedule/publish timestamps, cover asset). |
 
-**Planned (Phases 5–6, additive):** `blog_articles` (slug/SEO/cover/lifecycle), `publishing_policies` (category×channel), `publishing_jobs` + `publishing_attempts` (idempotency, retry, message-id capture), `user_categories` (category-scoped RBAC), `notifications` (optional, only if an in-panel inbox is justified).
+**Planned (Phase 6, additive):** `publishing_policies` (category×channel), `publishing_jobs` + `publishing_attempts` (idempotency, retry, message-id capture), `telegram_messages`, `notifications` (optional, only if an in-panel inbox is justified).
 
 ## 3. Entity map (verified against models)
 
@@ -49,12 +51,15 @@
 - `users` (email unique-lower, PBKDF2 hash, role, is_active, last_login_at), `audit_events` (actor, entity, details).
 - `input_sources` (the shared Input Contract record; manual vs automated origin; processing status; dedup keys), `category_discovery_settings`, `rss_feeds`, `source_discovery_runs`.
 - `published_content` (pgvector archive for duplicate detection; provenance metadata).
+- `blog_articles` (public editorial layer over an approved blog `content_item`: unique slug, title/excerpt/meta, sanitized `body_html`, lifecycle status, schedule/publish timestamps, cover asset, author/reviewer audit trail).
+- `user_categories` (user↔category scope for editors), `users.must_change_password`.
 - `runtime_settings`, `prompt_templates` (versioned + SHA-256 checksums), `llm_usage`.
 
 ## 4. Integrity highlights
 
 - Approval validity (15/15) is enforced in services; DB constrains selection uniqueness.
 - Duplicate publishing is blocked by the gate before any publication status changes.
+- Blog visibility is status-derived: only `status='published'` rows are served publicly; drafts/scheduled are 404. One article per content item is a DB unique constraint.
 - `users.email` uniqueness is case-insensitive (functional index).
 - Workflows: partial unique index blocks concurrent same-type runs; claim/heartbeat columns enable safe multi-worker leases.
 

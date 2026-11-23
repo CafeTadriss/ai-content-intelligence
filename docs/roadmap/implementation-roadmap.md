@@ -47,10 +47,20 @@ Delivered:
 - [x] `/manage` category index + `/manage/[slug]` workspace (10 real-data tabs)
 - [x] 31 Phase 2 tests (331 total green), `typecheck` + `build` clean
 
-## Phase 5 — Blog Platform
+## Phase 5 — Blog Platform ✅ DONE (2026-11-23)
 
 Scope: `blog_articles` migration; public blog (index/search/category/article, RTL, SEO, related); Blog Studio (edit/slug/SEO/preview/publish lifecycle `DRAFT→IN_REVIEW→APPROVED→SCHEDULED→PUBLISHED`); server-side HTML sanitization; draft-never-public guard.
 Acceptance: full lifecycle tests + public visibility rules + slug/SEO tests.
+
+Delivered:
+
+- [x] Migration `c5f7a9b1d3e2`: `blog_articles` (unique slug + content item, SEO fields, schedule/publish timestamps, cover asset)
+- [x] Lifecycle enforced in one transition table; publish requires APPROVED; unpublish → draft; cancel-schedule → approved; edit of published blocked
+- [x] Public API `/public/blog`, `/public/blog/categories`, `/public/blog/{slug}`, `/public/blog/{slug}/related` — published-only, anonymous under `AUTH_ENABLED=true`
+- [x] Studio API: list/create/update, submit/approve/reject/schedule/cancel-schedule/publish/unpublish/publish-due, candidates; editor/reviewer guards + category scope
+- [x] Server-side sanitizer (markdown-it + lxml allowlist); `body_html` is the only stored render
+- [x] Frontend: `/blog` (search + category), `/blog/[slug]` (SEO metadata, related), `/blog/studio` (lifecycle + candidates), `/blog/studio/[id]` (editor + sanitized preview); sidebar links
+- [x] 16 Phase 5 tests (356 total green), `typecheck` + `build` clean
 
 ## Phase 6 — Telegram Publishing
 

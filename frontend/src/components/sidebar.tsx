@@ -57,6 +57,11 @@ export function Sidebar() {
   const { user, authEnabled, logout } = useAuth();
 
   const groups: NavGroup[] = [...BASE_GROUPS];
+  const blogLinks: NavLink[] = [{ href: "/blog", label: "بلاگ عمومی", icon: "▣" }];
+  if (!authEnabled || (user && ["admin", "editor", "reviewer"].includes(user.role))) {
+    blogLinks.push({ href: "/blog/studio", label: "استودیو بلاگ", icon: "✒" });
+  }
+  groups.splice(3, 0, { title: "بلاگ", links: blogLinks });
   if (user?.is_admin) {
     groups.unshift({
       title: "مدیریت سیستم",

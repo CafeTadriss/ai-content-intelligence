@@ -877,3 +877,54 @@ export interface UserAccount {
 
 export const USER_ROLES = ["admin", "editor", "reviewer", "viewer"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
+
+// ---------------------------------------------------------------------- blog
+
+export interface BlogArticlePublic {
+  id: string;
+  slug: string;
+  title: string;
+  excerpt: string | null;
+  body_html: string;
+  meta_description: string | null;
+  category_slug: string;
+  category_name: string;
+  published_at: string | null;
+  updated_at: string;
+}
+
+export interface BlogArticleAdmin {
+  id: string;
+  content_item_id: string;
+  topic_id: string;
+  slug: string;
+  title: string;
+  excerpt: string | null;
+  body_markdown: string;
+  body_html: string;
+  meta_description: string | null;
+  status: string;
+  cover_asset_id: string | null;
+  scheduled_at: string | null;
+  published_at: string | null;
+  published_by: string | null;
+  category_id: string;
+  category_slug: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export const BLOG_STATUS_LABELS: Record<string, string> = {
+  draft: "پیش‌نویس",
+  in_review: "در بازبینی",
+  approved: "تأییدشده",
+  scheduled: "زمان‌بندی‌شده",
+  published: "منتشرشده",
+};
+
+export interface BlogCategoryPublic {
+  slug: string;
+  name: string;
+  count: number;
+}

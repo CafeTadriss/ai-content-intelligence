@@ -52,6 +52,9 @@ def get_current_principal(request: Request) -> Principal | None:
 # that forgets an explicit role guard still cannot be reached anonymously.
 _PUBLIC_PATHS = {"/api/v1/auth/login"}
 
+# Public blog reads stay anonymous: they only ever serve PUBLISHED articles.
+_PUBLIC_PREFIXES = ("/api/v1/public/",)
+
 # A user flagged for a forced password change may only inspect their session
 # and change the password; everything else stays closed until they do.
 _PASSWORD_CHANGE_PATHS = {"/api/v1/auth/me", "/api/v1/auth/change-password"}
@@ -64,6 +67,8 @@ def require_authentication(request: Request) -> None:
     if not settings.auth_enabled:
         return
     if request.url.path in _PUBLIC_PATHS:
+        return
+    if request.url.path.startswith(_PUBLIC_PREFIXES):
         return
     # Reuses the per-request principal cache, so handlers that also depend on
     # ``get_current_principal`` do not verify the token twice.

@@ -7,6 +7,7 @@ from app.api.v1 import (
     admin,
     approvals,
     auth,
+    blog,
     categories,
     content,
     courses,
@@ -44,4 +45,5 @@ api_router.include_router(admin.router)
 api_router.include_router(selections.router)
 api_router.include_router(research.router)
 api_router.include_router(content.router)
+api_router.include_router(blog.router)
 api_router.include_router(writer_config.router)

@@ -8,79 +8,13 @@ category's data, across keywords, inputs, topics, content and clusters.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from uuid import UUID
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.core.config import get_settings
 from app.models.enums import UserRole
-from app.services.auth import AuthService
-
-SECRET = "test-signing-key-not-for-production"
-
-ADMIN_EMAIL = "admin@example.com"
-AI_EMAIL = "ai.manager@example.com"
-ACADEMIC_EMAIL = "academic.manager@example.com"
-ADMIN_PASSWORD = "admin-password-123"
-AI_PASSWORD = "ai-manager-password-123"
-ACADEMIC_PASSWORD = "academic-manager-password-123"
-
-
-@pytest.fixture()
-def rbac_client(db, seeded, monkeypatch) -> Iterator[tuple[TestClient, dict[str, str], dict[str, UUID]]]:
-    """Auth-enabled client with an admin and two category-scoped managers."""
-
-    from app.db.session import SessionLocal
-    from app.main import app
-    from app.models.catalog import Category
-
-    monkeypatch.setenv("AUTH_ENABLED", "true")
-    monkeypatch.setenv("AUTH_SECRET_KEY", SECRET)
-    get_settings.cache_clear()
-
-    with SessionLocal() as session:
-        categories = {category.slug: category for category in session.scalars(select(Category)).all()}
-        assert "ai" in categories and "academic" in categories
-        service = AuthService(session)
-        service.register(email=ADMIN_EMAIL, password=ADMIN_PASSWORD, role=UserRole.ADMIN.value, full_name="مدیر ارشد")
-        service.register(
-            email=AI_EMAIL,
-            password=AI_PASSWORD,
-            role=UserRole.EDITOR.value,
-            full_name="مسئول هوش مصنوعی",
-            category_ids=[categories["ai"].id],
-        )
-        service.register(
-            email=ACADEMIC_EMAIL,
-            password=ACADEMIC_PASSWORD,
-            role=UserRole.EDITOR.value,
-            full_name="مسئول آکادمیک",
-            category_ids=[categories["academic"].id],
-        )
-        category_ids = {slug: category.id for slug, category in categories.items()}
-
-    with TestClient(app) as test_client:
-        tokens = {
-            "admin": _login(test_client, ADMIN_EMAIL, ADMIN_PASSWORD),
-            "ai": _login(test_client, AI_EMAIL, AI_PASSWORD),
-            "academic": _login(test_client, ACADEMIC_EMAIL, ACADEMIC_PASSWORD),
-        }
-        yield test_client, tokens, category_ids
-
-    get_settings.cache_clear()
-
-
-def _login(client: TestClient, email: str, password: str) -> str:
-    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert response.status_code == 200, response.text
-    return response.json()["access_token"]
-
-
-def _headers(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, _headers, _login
 
 
 def _make_keyword(client: TestClient, token: str, category_id: UUID, keyword: str) -> dict:

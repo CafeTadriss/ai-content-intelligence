@@ -1,6 +1,6 @@
 # PROJECT_STATUS — Feature Tracker
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-11-23
 **Source of truth for what is implemented.** A feature is `IMPLEMENTED` only when backend logic, API, and (where applicable) UI exist and are exercised by tests. UI-only or file-only presence is `IN_PROGRESS`, never `IMPLEMENTED`.
 
 Status vocabulary: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `BLOCKED` · `DEFERRED`
@@ -63,14 +63,17 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | UI-07 | Visual panel (briefs/assets) | IMPLEMENTED | P1 | `components/visual-panel.tsx` | — |
 | UI-08 | Monitoring + trace + tool health views | IMPLEMENTED | P1 | `app/cycles/[cycleId]/monitoring` | — |
 
-## D. Publishing — Blog (mandate §11)
+## D. Publishing — Blog (mandate §11) — Phase 5 DONE
 
-| ID | Feature | Status | Priority | Files | Gaps |
-|---|---|---|---|---|---|
-| BLOG-01 | **Public blog: list/search/category** | **NOT_STARTED** | P0 | Phase 5 | Standalone inside this project (per mandate: NOT pretending to be cafetadris.com) |
-| BLOG-02 | **Public blog: article page (RTL, TOC, related)** | **NOT_STARTED** | P0 | Phase 5 | Safe sanitized HTML |
-| BLOG-03 | **Blog Studio (edit title/slug/SEO, preview, publish lifecycle)** | **NOT_STARTED** | P0 | Phase 5 | DRAFT→IN_REVIEW→APPROVED→SCHEDULED→PUBLISHED |
-| BLOG-04 | **blog_articles schema (slug/SEO/cover/status)** | **NOT_STARTED** | P0 | Phase 5 migration | |
+| ID | Feature | Status | Priority | Files | Tests | Notes |
+|---|---|---|---|---|---|---|
+| BLOG-01 | **Public blog: list/search/category** | **TESTED** | P0 | `services/blog.py`, `api/v1/blog.py`, `app/blog/page.tsx` | `test_phase5_blog.py` | `/api/v1/public/blog` + `/public/blog/categories`; published-only; `q`/`category` filters; anonymous when `AUTH_ENABLED=true` |
+| BLOG-02 | **Public blog: article page (RTL, SEO, related)** | **TESTED** | P0 | `app/blog/[slug]/page.tsx`, `components/blog-shell.tsx` | `test_phase5_blog.py` | Server-rendered; `generateMetadata` (title/description/OpenGraph); related by category; 404 for non-published |
+| BLOG-03 | **Blog Studio (edit title/slug/SEO, preview, publish lifecycle)** | **TESTED** | P0 | `app/blog/studio/**`, `api/v1/blog.py` | `test_phase5_blog.py` | DRAFT→IN_REVIEW→APPROVED→SCHEDULED→PUBLISHED; reject→draft; unpublish→draft; cancel-schedule→approved; publish requires APPROVED; edit of published blocked; category-scoped; editor/reviewer guards |
+| BLOG-04 | **blog_articles schema (slug/SEO/cover/status)** | **TESTED** | P0 | `models/blog.py`, migration `c5f7a9b1d3e2` | `test_phase5_blog.py` | Unique slug + unique `content_item_id`; article only from APPROVED blog channel; index on (status,published_at) and (category_id,status) |
+| BLOG-05 | **Server-side HTML sanitization** | **TESTED** | P0 | `services/sanitizer.py` | `test_phase5_blog.py` | markdown-it (`html: False`) + lxml allowlist; drops script/style/iframe subtree; strips `on*`/`style`; http(s)/relative links only; `rel="noopener noreferrer nofollow"` |
+| BLOG-06 | **Scheduled publishing (worker-independent tick)** | **TESTED** | P0 | `services/blog.py` (`publish_due`), `api/v1/blog.py` | `test_phase5_blog.py` | `POST /blog/studio/articles/publish-due`; only `scheduled` rows with due time; audit event per publish; publishing also archives content for duplicate detection (best-effort, never fails the publish) |
+| BLOG-07 | **Create from approved content candidates** | **TESTED** | P0 | `services/blog.py` (`candidates`), `app/blog/studio/page.tsx` | `test_phase5_blog.py` | `GET /blog/studio/candidates`: approved blog items without an article; scoped by category |
 
 ## E. Publishing — Telegram (mandate §12)
 
@@ -100,10 +103,10 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | SEC-01 | SSRF-safe fetching (scheme/DNS/IP/redirect/size/type/timeout) | TESTED | P0 | `providers/fetch/safe_http.py` | `test_ssrf.py` |
 | SEC-02 | Upload validation (type allow-list, size, magic bytes, path traversal) | TESTED | P0 | `services/visual.py`, `providers/storage/local.py` | — |
 | SEC-03 | Secrets: env-only, never logged/returned | TESTED | P0 | providers + services | `api_key_env_var` pattern |
-| SEC-04 | **API input validation/sanitization for new surfaces** | IN_PROGRESS | P0 | per-phase | Blog HTML sanitize in Phase 5 |
+| SEC-04 | **API input validation/sanitization for new surfaces** | **TESTED** (blog) | P0 | `services/sanitizer.py`, `api/v1/blog.py` | Blog HTML sanitized server-side with an allowlist before storage; tests assert no script/iframe/`on*`/`javascript:` |
 | SEC-05 | **Global rate limiting** | NOT_STARTED | P2 | Phase 7 | SlowAPI-style, in-process |
 | OPS-01 | Docker Compose (3 services + healthchecks) | IMPLEMENTED | P0 | `docker-compose.yml` | — |
-| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `b1c2d3e4f5a6` |
+| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `c5f7a9b1d3e2` (Phase 5) |
 | OPS-03 | **Backup & recovery doc** | NOT_STARTED | P2 | Phase 7 | pg_dump cron guidance |
 
 ## H. Explicitly skipped (with reasons)
@@ -117,13 +120,22 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 ---
 
-## Verification snapshot (2026-11-22, after Phase 2)
+## Verification snapshot (2026-11-23, after Phase 5)
 
-- Backend: `pytest -q` → **331 passed** (isolated `cafetadris_test` DB)
-- Lint: `ruff check app tests/test_phase2_rbac.py` → clean
-- Frontend: `npm run typecheck` → clean; `npm run build` → success (24 routes incl. `/login`, `/admin`, `/manage`, `/manage/[slug]`)
-- Migrations: single head `b1c2d3e4f5a6`; Phase 2 migration applied to the dev database
+- Backend: `pytest -q` → **356 passed** (isolated `cafetadris_test` DB)
+- Lint: `ruff check app` + Phase 2/5 test files → clean
+- Frontend: `npm run typecheck` → clean; `npm run build` → success (routes incl. `/login`, `/admin`, `/manage`, `/blog`, `/blog/[slug]`, `/blog/studio`, `/blog/studio/[id]`)
+- Migrations: single head `c5f7a9b1d3e2`; Phase 5 migration applied to the dev database
 - Auth matrix: admin unrestricted; AI/Academic managers see and mutate only their category; forced password change blocks the API until completed
+- Blog guarantees: only `published` articles are public (draft/scheduled 404); publish requires APPROVED; bodies sanitized server-side; public reads need no token while `/blog/studio` stays authenticated and scoped
+
+## Phase 5 implementation notes (2026-11-23)
+
+- **Lifecycle is explicit.** Transitions live in one table in `BlogService`; every illegal jump is a 422 `BusinessRuleError` with the allowed next states in `details`. `publish_due` is the only automated transition and it only touches `scheduled` rows.
+- **Sanitization is the only path to `body_html`.** Both create and update re-render markdown → HTML → allowlist-clean before persistence; the public page renders the stored HTML directly.
+- **Public vs studio split.** `/api/v1/public/*` is excluded from the global auth gate (`_PUBLIC_PREFIXES`); studio routes are role-guarded (editor for edits, reviewer for approve/publish) and category-scoped.
+- **Publishing archives for duplicate detection.** A successful publish feeds the approved item into the existing vector archive best-effort; an archive failure is rolled back and never blocks publication.
+- **Public frontend is server-rendered** for SEO (`generateMetadata`), using `INTERNAL_API_URL` inside containers and `NEXT_PUBLIC_API_URL` for the browser.
 
 ## Phase 2 implementation notes (2026-11-22)
 

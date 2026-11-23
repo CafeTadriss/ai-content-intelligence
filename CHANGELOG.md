@@ -9,6 +9,34 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-11-23 — Phase 5: blog platform)
+
+- **Blog articles** (migration `c5f7a9b1d3e2`): `blog_articles` with unique slug
+  and one article per content item, SEO fields, cover asset and explicit
+  lifecycle `draft → in_review → approved → scheduled → published`.
+- **Public blog API** under `/api/v1/public/blog`: index with search and
+  category filter, category counts, article by slug and related articles.
+  Only `published` rows are ever returned; drafts and scheduled articles are
+  indistinguishable from unknown slugs (404). These routes are excluded from
+  the global bearer-token gate.
+- **Blog Studio API**: create from approved blog content candidates, edit
+  title/slug/excerpt/meta/body, submit, approve, reject, schedule,
+  cancel-schedule, publish, unpublish and `publish-due`; editor for edits,
+  reviewer for approve/publish, category-scoped reads and mutations.
+- **Server-side HTML sanitization** (`services/sanitizer.py`): markdown-it with
+  raw HTML disabled, then an lxml allowlist that drops `script`/`style`/`iframe`
+  subtrees, strips `on*`/`style` attributes and restricts URLs to http(s),
+  relative and anchor links. `body_html` is re-sanitized on every body change.
+- **Public frontend** (server-rendered for SEO): `/blog` (search, category
+  filter, cards), `/blog/[slug]` (`generateMetadata`, OpenGraph, related
+  articles) and a public shell with no session requirement.
+- **Blog Studio UI**: `/blog/studio` (filters, lifecycle actions, candidates,
+  publish-due) and `/blog/studio/[id]` (editor, schedule control, sanitized
+  preview of the saved version); role-aware sidebar links.
+- `INTERNAL_API_URL` documented and wired for server-side fetches inside
+  docker-compose.
+- 16 Phase 5 tests (356 total green); `ruff`, `typecheck` and `build` clean.
+
 ### Added (2026-11-22 — Phase 2: authentication, RBAC and dashboards)
 
 - **Category-scoped RBAC** (migration `b1c2d3e4f5a6`): `users.must_change_password`
