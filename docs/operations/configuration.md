@@ -82,6 +82,16 @@ All settings are environment-based (`backend/app/core/config.py`, pydantic-setti
 
 Behavior: no policy row = manual publishing with mandatory final approval; a per-category policy (`/publishing`) can enable automatic queueing after approval and set its own target channel. Only APPROVED content is ever queued; one job per content item; sent jobs cannot be re-sent. Every attempt is recorded with its error code, HTTP status and duration; 429 responses wait exactly `retry_after`, other errors back off exponentially.
 
+## Observability — OpenTelemetry (Phase 7)
+
+Off by default. Enable with `OTEL_ENABLED=true` or by setting `OTEL_EXPORTER_OTLP_ENDPOINT` (OTLP/HTTP, e.g. `http://otel-collector:4318` inside the compose `observability` profile, `http://localhost:4318` for a host collector). Without the SDK enabled the app runs against no-op providers — zero overhead, no network calls.
+
+Optional: `OTEL_SERVICE_NAME` (default `cafetadris-backend`), `OTEL_EXPORTER_OTLP_HEADERS` (`key=value,key2=value2`, never a secret store), `OTEL_METRICS_INTERVAL_MS` (60000), `OTEL_TRACE_SAMPLE_RATIO` (1.0).
+
+What is instrumented: HTTP server spans (`http.request`, `/health*` skipped), workflow executors (`workflow.<type>` with the persisted outcome), the worker poll (`worker.poll` + `cafetadris.queue.depth` gauge), LLM calls (`llm.generate` + `cafetadris.llm.tokens` counter) and Telegram publishing (`publishing.execute` + `cafetadris.publishing.sends` counter). Attributes carry ids, names, counts and outcomes — never prompts, message bodies, tokens or connection strings. Logs include `trace_id`/`span_id` when a span is active, so a JSON log line joins to its trace.
+
+The optional Grafana stack (`docker compose --profile observability up`) provides the OTel collector (traces → Tempo, metrics → Prometheus scrape), Tempo, Prometheus and a pre-provisioned Grafana at `:3001`.
+
 ## Production validation rules
 
 The settings validator refuses to boot production when: `openai_compatible` without `LLM_API_KEY`; `AUTH_ENABLED=false`; auth enabled without `AUTH_SECRET_KEY`. Non-test with auth enabled but no secret also fails.

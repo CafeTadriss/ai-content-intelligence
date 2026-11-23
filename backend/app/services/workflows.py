@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import logging
+import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -28,6 +33,71 @@ from app.services.discovery import DiscoveryService
 from app.services.runtime_settings import RuntimeSettingsService
 
 logger = logging.getLogger(__name__)
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.perf_counter() - started) * 1000))
+
+
+def _workflow_status(workflow_id: uuid.UUID) -> str:
+    """Final persisted status of a workflow run (telemetry read-only)."""
+
+    from app.db.session import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            return db.scalar(select(WorkflowRun.status).where(WorkflowRun.id == workflow_id)) or "unknown"
+    except Exception:
+        logger.debug("workflow_telemetry_status_unreadable", extra={"workflow_id": str(workflow_id)})
+        return "unknown"
+
+
+def _workflow_telemetry(workflow_type: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
+    """Phase 7 observability wrapper for background workflow executors.
+
+    Executors swallow internal failures (they persist the FAILED status and
+    return), so the span outcome is read from the workflow row after the call;
+    exceptions that do escape are recorded directly. The span carries ids and
+    the outcome — never payloads or error message bodies.
+    """
+
+    def decorator(func: Callable[..., None]) -> Callable[..., None]:
+        @functools.wraps(func)
+        def wrapper(workflow_id: uuid.UUID, *args: Any, **kwargs: Any) -> None:
+            from app.telemetry import (
+                get_tracer,
+                record_span_error,
+                record_span_error_message,
+                record_span_ok,
+                record_workflow_duration,
+            )
+
+            started = time.perf_counter()
+            with get_tracer().start_as_current_span(
+                f"workflow.{workflow_type}",
+                attributes={
+                    "cafetadris.workflow_type": workflow_type,
+                    "cafetadris.workflow_id": str(workflow_id),
+                },
+            ) as span:
+                try:
+                    func(workflow_id, *args, **kwargs)
+                except Exception as exc:
+                    record_workflow_duration(workflow_type, ok=False, duration_ms=_elapsed_ms(started))
+                    record_span_error(span, exc)
+                    raise
+                outcome = _workflow_status(workflow_id)
+                span.set_attribute("cafetadris.workflow_outcome", outcome)
+                failed = outcome == WorkflowStatus.FAILED.value
+                record_workflow_duration(workflow_type, ok=not failed, duration_ms=_elapsed_ms(started))
+                if failed:
+                    record_span_error_message(span, f"workflow {workflow_type} outcome: {outcome}")
+                else:
+                    record_span_ok(span)
+
+        return wrapper
+
+    return decorator
 
 
 class WorkflowService:
@@ -228,6 +298,7 @@ def _finalize_cancelled(
     logger.info("workflow_cancelled_worker_stopped", extra={"workflow_id": str(workflow_id)})
 
 
+@_workflow_telemetry(WorkflowType.DISCOVERY.value)
 def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point. Safe to call twice: finished runs are skipped."""
 
@@ -288,6 +359,7 @@ def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
             logger.exception("discovery_workflow_failed", extra={"workflow_id": str(workflow_id)})
 
 
+@_workflow_telemetry(WorkflowType.RESEARCH.value)
 def execute_research_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point for research of all approved topics."""
 
@@ -353,6 +425,7 @@ def execute_research_workflow(workflow_id: uuid.UUID) -> None:
             logger.exception("research_workflow_failed", extra={"workflow_id": str(workflow_id)})
 
 
+@_workflow_telemetry(WorkflowType.CONTENT_GENERATION.value)
 def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point for the four channel writers."""
 
@@ -411,6 +484,7 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
             logger.exception("content_workflow_failed", extra={"workflow_id": str(workflow_id)})
 
 
+@_workflow_telemetry(WorkflowType.QUALITY_CHECK.value)
 def execute_quality_check_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point for deterministic quality control."""
 

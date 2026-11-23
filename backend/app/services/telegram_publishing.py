@@ -504,63 +504,81 @@ class TelegramPublishingService:
         attempt_number = job.attempts
         started = time.monotonic()
 
-        try:
-            sends = self._send(effective_client, target, payload)
-        except Exception as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            self._record_failure(job, attempt_number, exc, duration_ms)
-            self.db.commit()
-            if isinstance(exc, BusinessRuleError):
-                # Permanent, actionable errors surface to the caller (422).
-                raise
-            return job
+        # Phase 7: one span per publishing execution + sends counter. The span
+        # carries ids and the outcome only — never message bodies or tokens.
+        from app.telemetry import get_tracer, record_publish, record_span_ok
 
-        duration_ms = int((time.monotonic() - started) * 1000)
-        now = datetime.now(UTC)
-        first_result = sends[0][0]
-        job.status = "sent"
-        job.sent_at = now
-        job.next_attempt_at = None
-        job.last_error = None
-        job.message_id = str(first_result.message_id)
-        for result, kind, preview in sends:
+        with get_tracer().start_as_current_span(
+            "publishing.execute",
+            attributes={
+                "publishing.channel": CHANNEL,
+                "publishing.job_id": str(job.id),
+                "publishing.attempt": attempt_number,
+                "publishing.kind": str((payload or {}).get("kind") or "message"),
+            },
+        ) as span:
+            try:
+                sends = self._send(effective_client, target, payload)
+            except Exception as exc:
+                duration_ms = int((time.monotonic() - started) * 1000)
+                self._record_failure(job, attempt_number, exc, duration_ms)
+                self.db.commit()
+                record_publish(CHANNEL, status="failed")
+                # Permanent, actionable errors surface to the caller (422);
+                # other errors keep the job queueable and return.
+                if isinstance(exc, BusinessRuleError):
+                    raise
+                return job
+
+            duration_ms = int((time.monotonic() - started) * 1000)
+            now = datetime.now(UTC)
+            first_result = sends[0][0]
+            job.status = "sent"
+            job.sent_at = now
+            job.next_attempt_at = None
+            job.last_error = None
+            job.message_id = str(first_result.message_id)
+            for result, kind, preview in sends:
+                self.db.add(
+                    TelegramMessage(
+                        job_id=job.id,
+                        content_item_id=item.id,
+                        chat_username=result.chat_username,
+                        message_id=str(result.message_id),
+                        kind=kind,
+                        text_preview=preview[:500] if preview else None,
+                        raw=result.raw,
+                    )
+                )
+            item.publication_status = "published"
+            item.published_at = now
+            item.publication_reference = f"telegram:{target}:{first_result.message_id}"[:500]
             self.db.add(
-                TelegramMessage(
+                PublishingAttempt(
                     job_id=job.id,
-                    content_item_id=item.id,
-                    chat_username=result.chat_username,
-                    message_id=str(result.message_id),
-                    kind=kind,
-                    text_preview=preview[:500] if preview else None,
-                    raw=result.raw,
+                    attempt_number=attempt_number,
+                    status="success",
+                    duration_ms=duration_ms,
                 )
             )
-        item.publication_status = "published"
-        item.published_at = now
-        item.publication_reference = f"telegram:{target}:{first_result.message_id}"[:500]
-        self.db.add(
-            PublishingAttempt(
-                job_id=job.id,
-                attempt_number=attempt_number,
-                status="success",
-                duration_ms=duration_ms,
+            self.audit.add(
+                event_type="publishing_job_sent",
+                entity_type="publishing_job",
+                entity_id=job.id,
+                actor=actor,
+                details={
+                    "content_item_id": str(item.id),
+                    "channel": CHANNEL,
+                    "message_id": job.message_id,
+                    "messages": len(sends),
+                },
             )
-        )
-        self.audit.add(
-            event_type="publishing_job_sent",
-            entity_type="publishing_job",
-            entity_id=job.id,
-            actor=actor,
-            details={
-                "content_item_id": str(item.id),
-                "channel": CHANNEL,
-                "message_id": job.message_id,
-                "messages": len(sends),
-            },
-        )
-        self.db.commit()
-        self.db.refresh(job)
-        return job
+            self.db.commit()
+            self.db.refresh(job)
+            span.set_attribute("publishing.messages", len(sends))
+            record_publish(CHANNEL, status="sent")
+            record_span_ok(span)
+            return job
 
     def _send(
         self,

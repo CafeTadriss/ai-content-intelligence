@@ -81,6 +81,51 @@ class LLMUsagePage(BaseModel):
     totals: dict[str, float | int | None]
 
 
+class FailedWorkflowRead(BaseModel):
+    id: uuid.UUID
+    workflow_type: str
+    status: str
+    error_message: str | None
+    attempts: int
+    max_attempts: int
+    discovery_cycle_id: uuid.UUID | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class FailedJobRead(BaseModel):
+    id: uuid.UUID
+    content_item_id: uuid.UUID
+    channel: str
+    status: str
+    attempts: int
+    max_attempts: int
+    last_error: str | None
+    target_channel: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class FailureEventRead(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    entity_type: str
+    entity_id: uuid.UUID | None
+    actor: str
+    details: dict
+    created_at: datetime
+
+
+class ErrorCenterPage(BaseModel):
+    """Everything that failed, from three sources of truth: the workflow
+    queue, the publishing outbox and the audit trail. No demo numbers."""
+
+    failed_workflows: list[FailedWorkflowRead]
+    failed_jobs: list[FailedJobRead]
+    failure_events: list[FailureEventRead]
+    counts: dict[str, int]
+
+
 def _grouped_counts(db: Session, model, column) -> list[_Count]:
     rows = db.execute(select(column, func.count()).group_by(column)).all()
     return [_Count(key=str(value), count=int(count)) for value, count in rows]
@@ -208,6 +253,98 @@ def llm_usage(
             "input_tokens": int(totals[0]),
             "output_tokens": int(totals[1]),
             "estimated_cost_usd": float(totals[2]),
+        },
+    )
+
+
+@router.get("/errors", response_model=ErrorCenterPage)
+def error_center(
+    db: DbSession,
+    _guard: Annotated[None, Depends(require_admin)],
+    limit: int = Query(default=20, ge=1, le=100),
+) -> ErrorCenterPage:
+    """Error Center (OBS-05): failed workflows, failed publishing jobs and
+    failure audit events in one place, newest first."""
+
+    from app.models.publishing import PublishingJob
+
+    failed_workflows = db.scalars(
+        select(WorkflowRun)
+        .where(WorkflowRun.status == WorkflowStatus.FAILED.value)
+        .order_by(WorkflowRun.completed_at.desc().nullslast(), WorkflowRun.created_at.desc())
+        .limit(limit)
+    ).all()
+    failed_jobs = db.scalars(
+        select(PublishingJob)
+        .where(PublishingJob.status == "failed")
+        .order_by(PublishingJob.updated_at.desc())
+        .limit(limit)
+    ).all()
+    failure_events = db.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.event_type.like("%failed%"))
+        .order_by(AuditEvent.created_at.desc())
+        .limit(limit)
+    ).all()
+
+    return ErrorCenterPage(
+        failed_workflows=[
+            FailedWorkflowRead(
+                id=run.id,
+                workflow_type=run.workflow_type,
+                status=run.status,
+                error_message=run.error_message,
+                attempts=run.attempts,
+                max_attempts=run.max_attempts,
+                discovery_cycle_id=run.discovery_cycle_id,
+                created_at=run.created_at,
+                completed_at=run.completed_at,
+            )
+            for run in failed_workflows
+        ],
+        failed_jobs=[
+            FailedJobRead(
+                id=job.id,
+                content_item_id=job.content_item_id,
+                channel=job.channel,
+                status=job.status,
+                attempts=job.attempts,
+                max_attempts=job.max_attempts,
+                last_error=job.last_error,
+                target_channel=job.target_channel,
+                created_at=job.created_at,
+                updated_at=job.updated_at,
+            )
+            for job in failed_jobs
+        ],
+        failure_events=[
+            FailureEventRead(
+                id=event.id,
+                event_type=event.event_type,
+                entity_type=event.entity_type,
+                entity_id=event.entity_id,
+                actor=event.actor,
+                details=event.details or {},
+                created_at=event.created_at,
+            )
+            for event in failure_events
+        ],
+        counts={
+            "failed_workflows": int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(WorkflowRun)
+                    .where(WorkflowRun.status == WorkflowStatus.FAILED.value)
+                )
+                or 0
+            ),
+            "failed_jobs": int(
+                db.scalar(select(func.count()).select_from(PublishingJob).where(PublishingJob.status == "failed")) or 0
+            ),
+            "failure_events": int(
+                db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type.like("%failed%")))
+                or 0
+            ),
         },
     )
 

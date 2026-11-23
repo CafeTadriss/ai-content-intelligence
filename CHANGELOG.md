@@ -9,6 +9,35 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-11-24 — Phase 7: observability)
+
+- **OpenTelemetry module** (`app/telemetry.py`): idempotent SDK setup, off by
+  default; enabled via `OTEL_ENABLED=true` or `OTEL_EXPORTER_OTLP_ENDPOINT`
+  (OTLP/HTTP). Reference-counted shutdown so an app lifecycle never tears down
+  a provider installed by another owner. Test injection points
+  (`span_processor`/`metric_reader`) and a `reset_telemetry` test hook.
+- **Spans**: one server span per HTTP request (`http.request`, `/health*`
+  skipped), one span per workflow execution (`workflow.<type>` — the outcome is
+  read from the persisted row because executors swallow failures), the worker
+  poll (`worker.poll`), each LLM call (`llm.generate` with prompt/attempt/
+  token attributes) and each Telegram publish (`publishing.execute`).
+- **Metrics**: `cafetadris.workflow.duration` (histogram, by type + ok),
+  `cafetadris.queue.depth` (gauge: workflows + publishing), `cafetadris.llm.tokens`
+  (counter: provider/model/prompt × input/output) and `cafetadris.publishing.sends`
+  (counter: channel × sent/failed).
+- **Trace context in logs**: the JSON formatter injects `trace_id`/`span_id`
+  into every line written inside an active span.
+- **Error Center**: `GET /api/v1/admin/errors` unions failed workflow runs,
+  failed publishing jobs and failure audit events (with counts); admin-only,
+  category-scoped managers are refused. New `/admin/errors` page linked from
+  the admin dashboard.
+- **Optional observability stack**: `docker compose --profile observability up`
+  brings up the OTel collector (traces → Tempo, metrics → Prometheus scrape),
+  Tempo, Prometheus and a pre-provisioned Grafana.
+- `OTEL_*` environment variables documented in `.env.example` and
+  `docs/operations/configuration.md`.
+- 14 Phase 7 tests (403 total green); `ruff`, `typecheck`, `build` clean.
+
 ### Added (2026-11-23 — Phase 6: Telegram publishing)
 
 - **Publishing schema** (migration `d6a1b3c5e7f9`): `publishing_policies`

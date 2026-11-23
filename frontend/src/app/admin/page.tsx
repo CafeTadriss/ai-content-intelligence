@@ -71,9 +71,14 @@ function AdminWorkspace() {
         title="داشبورد مدیر ارشد"
         subtitle="نمای یکپارچه از وضعیت سیستم، حسابرسی، مصرف مدل‌ها و مدیریت کاربران — همه از داده واقعی."
         actions={
-          <Link className="button button-ghost" href="/manage">
-            میزکار دسته‌ها
-          </Link>
+          <div className="button-row">
+            <Link className="button button-ghost" href="/admin/errors">
+              مرکز خطاها
+            </Link>
+            <Link className="button button-ghost" href="/manage">
+              میزکار دسته‌ها
+            </Link>
+          </div>
         }
       />
 

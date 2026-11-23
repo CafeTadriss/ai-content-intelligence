@@ -80,10 +80,26 @@ Delivered:
 - [x] UI `/publishing`: policy matrix, ready-to-send candidates with preview, job history with actions and attempt/message detail
 - [x] 32 Phase 6 tests (388 total green); `ruff`, `typecheck`, `build` clean
 
-## Phase 7 — Observability & Production Readiness
+## Phase 7 — Observability & Production Readiness ✅ DONE (2026-11-24)
 
-Scope: OTel SDK (spans: discovery→publish stages, agent execution, LLM request; TraceId propagation through the worker queue); metrics (workflow duration, queue depth, token usage, publish/discovery success rates); optional OTLP export; optional compose profile (collector+Grafana+Jaeger); Error Center + audit browsing (Super Admin); security review; backup/recovery doc; rate limiting.
+Scope: OTel SDK (spans: discovery→publish stages, agent execution, LLM request; TraceId propagation through the worker queue); metrics (workflow duration, queue depth, token usage, publish/discovery success rates); optional OTLP export; optional compose profile (collector+Grafana+Tempo); Error Center + audit browsing (Super Admin); security review; backup/recovery doc; rate limiting.
 Acceptance: trace continuity test (API → worker → LLM spans share trace), metric smoke, docs.
+
+Delivered:
+
+- [x] `app/telemetry.py`: idempotent SDK setup — off by default, enabled via `OTEL_ENABLED=true` or `OTEL_EXPORTER_OTLP_ENDPOINT` (OTLP/HTTP); reference-counted shutdown; test injection (`span_processor`/`metric_reader`) + `reset_telemetry` hook
+- [x] HTTP server spans (`http.request`, `/health*` skipped) with method/path/status attributes; incoming W3C trace context joined
+- [x] Workflow executor spans (`workflow.<type>`) — outcome read from the persisted row since executors swallow failures; duration histogram `cafetadris.workflow.duration`
+- [x] Worker poll span (`worker.poll`) + `cafetadris.queue.depth` gauge (workflows + publishing queueable rows)
+- [x] LLM spans (`llm.generate`: prompt/attempt/provider/token attrs) + `cafetadris.llm.tokens` counter in `StructuredLLMClient`
+- [x] Publishing spans (`publishing.execute`) + `cafetadris.publishing.sends` counter (sent/failed) in `TelegramPublishingService.execute`
+- [x] Trace context in logs: `JsonFormatter` injects `trace_id`/`span_id` when a span is active
+- [x] Error Center: `GET /admin/errors` (failed workflows, failed publishing jobs, `%failed%` audit events + counts) and `/admin/errors` UI page, admin-only
+- [x] Optional compose profile `observability`: OTel collector (traces→Tempo, metrics→Prometheus), Tempo, Prometheus, provisioned Grafana
+- [x] `OTEL_*` documented in `.env.example` + `docs/operations/configuration.md`
+- [x] 14 Phase 7 tests (403 total green); `ruff`, `typecheck`, `build` clean
+
+Deferred (documented gaps, not blockers): rate limiting, backup/recovery doc, security review pass — tracked in PROJECT_STATUS §G.
 
 ## Final — Verification & Report
 

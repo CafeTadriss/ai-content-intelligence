@@ -216,6 +216,15 @@ class Settings(BaseSettings):
     telegram_max_text_length: int = 4096
     telegram_max_caption_length: int = 1024
 
+    # OpenTelemetry (Phase 7). Disabled by default; enabled explicitly or by
+    # setting an OTLP endpoint. Standard OTEL_* env names are honoured.
+    otel_enabled: bool = False
+    otel_service_name: str = "cafetadris-backend"
+    otel_exporter_otlp_endpoint: str | None = None
+    otel_exporter_otlp_headers: str | None = None
+    otel_metrics_interval_ms: int = 60_000
+    otel_trace_sample_ratio: float = 1.0
+
     @field_validator("log_level")
     @classmethod
     def _normalize_log_level(cls, value: str) -> str:

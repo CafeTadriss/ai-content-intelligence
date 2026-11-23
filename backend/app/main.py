@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from opentelemetry import trace
 
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
@@ -44,6 +45,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "mock_llm_provider_enabled",
             extra={"extra_fields": {"message": "Mock LLM provider is active. Configure LLM_PROVIDER for production."}},
         )
+
+    # OpenTelemetry (Phase 7): no-op unless OTEL_ENABLED or an OTLP endpoint is
+    # configured. Setup is idempotent and must never block startup.
+    telemetry_active = False
+    try:
+        from app.telemetry import setup_telemetry
+
+        telemetry_active = setup_telemetry(settings)
+    except Exception:
+        logger.exception("telemetry_setup_failed")
 
     # Environment-based bootstrap of the first admin account. Idempotent: it
     # runs only when the env credentials are present, and AuthService.register
@@ -121,6 +132,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             scheduler.stop()
         if worker is not None:
             worker.stop()
+        # Only shut down what this app instance configured (Phase 7).
+        if telemetry_active:
+            try:
+                from app.telemetry import shutdown_telemetry
+
+                shutdown_telemetry()
+            except Exception:
+                logger.exception("telemetry_shutdown_failed")
         engine.dispose()
         logger.info("application_shutdown")
 
@@ -155,24 +174,59 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         request.state.request_id = request_id
         start = time.perf_counter()
-        try:
+        # Phase 7: one server span per request. Incoming W3C trace context is
+        # joined automatically; /health traffic is skipped to avoid noise.
+        skip_trace = request.url.path in {"/health", "/health/live", "/health/ready"}
+        if skip_trace:
             response = await call_next(request)
-        except Exception:
             duration_ms = int((time.perf_counter() - start) * 1000)
-            logger.exception(
-                "request_failed",
+            response.headers["X-Request-ID"] = request_id
+            logger.info(
+                "request_completed",
                 extra={
                     "request_id": request_id,
                     "extra_fields": {
                         "method": request.method,
                         "path": request.url.path,
+                        "status_code": response.status_code,
                         "duration_ms": duration_ms,
                     },
                 },
             )
-            raise
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        response.headers["X-Request-ID"] = request_id
+            return response
+
+        from app.telemetry import get_tracer, record_span_error, record_span_ok
+
+        with get_tracer().start_as_current_span(
+            "http.request",
+            kind=trace.SpanKind.SERVER,
+            attributes={
+                "http.request.method": request.method,
+                "url.path": request.url.path,
+                "http.request.id": request_id,
+            },
+        ) as span:
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                duration_ms = int((time.perf_counter() - start) * 1000)
+                record_span_error(span, exc)
+                logger.exception(
+                    "request_failed",
+                    extra={
+                        "request_id": request_id,
+                        "extra_fields": {
+                            "method": request.method,
+                            "path": request.url.path,
+                            "duration_ms": duration_ms,
+                        },
+                    },
+                )
+                raise
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            span.set_attribute("http.response.status_code", response.status_code)
+            record_span_ok(span)
+            response.headers["X-Request-ID"] = request_id
         logger.info(
             "request_completed",
             extra={

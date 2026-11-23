@@ -38,6 +38,7 @@ Welcome. This folder is the single source of documentation for the **CaféTadris
 |---|---|
 | [`operations/installation.md`](operations/installation.md) | Docker Compose and local development setup. |
 | [`operations/configuration.md`](operations/configuration.md) | Every environment variable, grouped, with defaults and security notes. |
+| [`operations/observability.md`](operations/observability.md) | Logging, OpenTelemetry tracing/metrics, Error Center and the optional Grafana stack. |
 | [`operations/troubleshooting.md`](operations/troubleshooting.md) | Known failure modes and recovery procedures. |
 
 ## Testing & Roadmap

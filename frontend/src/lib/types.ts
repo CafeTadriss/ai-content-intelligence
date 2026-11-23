@@ -840,6 +840,42 @@ export interface AuditPage {
   total: number;
 }
 
+export interface FailedWorkflow {
+  id: string;
+  workflow_type: string;
+  status: string;
+  error_message: string | null;
+  attempts: number;
+  max_attempts: number;
+  discovery_cycle_id: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface FailedJob {
+  id: string;
+  content_item_id: string;
+  channel: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  target_channel: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ErrorCenterPage {
+  failed_workflows: FailedWorkflow[];
+  failed_jobs: FailedJob[];
+  failure_events: AuditEvent[];
+  counts: {
+    failed_workflows: number;
+    failed_jobs: number;
+    failure_events: number;
+  };
+}
+
 export interface LLMUsageRow {
   id: string;
   provider: string;

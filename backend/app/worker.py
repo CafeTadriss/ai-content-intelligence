@@ -39,9 +39,14 @@ import threading
 import uuid
 from datetime import UTC, datetime
 
+from sqlalchemy import func, select
+
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
+from app.models.enums import WorkflowStatus
+from app.models.publishing import PublishingJob
+from app.models.workflow import WorkflowRun
 from app.repositories.discovery import WorkflowRunRepository
 from app.services.dispatch import EXECUTORS
 
@@ -102,58 +107,85 @@ class WorkflowWorker:
     def run_once(self) -> bool:
         """Recover stale leases, then claim and execute at most one run."""
 
-        published = self._process_publishing()
+        from app.telemetry import get_tracer, set_queue_depth
 
-        with SessionLocal() as db:
-            recovered = WorkflowRunRepository(db).recover_stale(
-                lease_seconds=self.settings.workflow_worker_lease_seconds,
-                max_attempts=self.settings.workflow_worker_max_attempts,
-            )
-            if recovered["requeued"] or recovered["failed"]:
-                self.requeued += recovered["requeued"]
-                self.failed_leases += recovered["failed"]
-                logger.warning(
-                    "workflow_leases_recovered",
-                    extra={"extra_fields": {"worker_id": self.worker_id, **recovered}},
+        with get_tracer().start_as_current_span(
+            "worker.poll",
+            attributes={"worker.id": self.worker_id},
+        ) as span:
+            published = self._process_publishing()
+
+            with SessionLocal() as db:
+                recovered = WorkflowRunRepository(db).recover_stale(
+                    lease_seconds=self.settings.workflow_worker_lease_seconds,
+                    max_attempts=self.settings.workflow_worker_max_attempts,
                 )
+                if recovered["requeued"] or recovered["failed"]:
+                    self.requeued += recovered["requeued"]
+                    self.failed_leases += recovered["failed"]
+                    logger.warning(
+                        "workflow_leases_recovered",
+                        extra={"extra_fields": {"worker_id": self.worker_id, **recovered}},
+                    )
 
-            workflow = WorkflowRunRepository(db).claim_next(worker_id=self.worker_id)
-            self.last_poll_at = datetime.now(UTC)
-            if workflow is None:
-                return published
-            workflow_id = workflow.id
-            workflow_type = workflow.workflow_type
+                workflow = WorkflowRunRepository(db).claim_next(worker_id=self.worker_id)
+                self.last_poll_at = datetime.now(UTC)
+                # Phase 7: durable queue depth gauge (workflows + publishing).
+                workflows_pending = (
+                    db.scalar(
+                        select(func.count())
+                        .select_from(WorkflowRun)
+                        .where(WorkflowRun.status.in_([WorkflowStatus.PENDING.value, WorkflowStatus.RUNNING.value]))
+                    )
+                    or 0
+                )
+                publishing_pending = (
+                    db.scalar(
+                        select(func.count())
+                        .select_from(PublishingJob)
+                        .where(PublishingJob.status.in_(["pending", "scheduled"]))
+                    )
+                    or 0
+                )
+                set_queue_depth(int(workflows_pending), int(publishing_pending))
+                if workflow is None:
+                    span.set_attribute("worker.claimed", False)
+                    return published
+                workflow_id = workflow.id
+                workflow_type = workflow.workflow_type
+                span.set_attribute("worker.claimed", True)
+                span.set_attribute("worker.claimed_workflow_type", workflow_type)
 
-        executor = EXECUTORS.get(workflow_type)
-        if executor is None:
-            self._fail_unknown_type(workflow_id, workflow_type)
-            return True
+            executor = EXECUTORS.get(workflow_type)
+            if executor is None:
+                self._fail_unknown_type(workflow_id, workflow_type)
+                return True
 
-        logger.info(
-            "workflow_claimed",
-            extra={
-                "extra_fields": {
-                    "worker_id": self.worker_id,
-                    "workflow_id": str(workflow_id),
-                    "workflow_type": workflow_type,
-                }
-            },
-        )
-        self.current_workflow_id = workflow_id
-        heartbeat_stop, heartbeat_thread = self._start_heartbeat(workflow_id)
-        try:
-            executor(workflow_id)
-        except Exception:
-            logger.exception(
-                "workflow_executor_crashed",
-                extra={"extra_fields": {"worker_id": self.worker_id, "workflow_id": str(workflow_id)}},
+            logger.info(
+                "workflow_claimed",
+                extra={
+                    "extra_fields": {
+                        "worker_id": self.worker_id,
+                        "workflow_id": str(workflow_id),
+                        "workflow_type": workflow_type,
+                    }
+                },
             )
-        finally:
-            heartbeat_stop.set()
-            heartbeat_thread.join(timeout=5)
-            self.current_workflow_id = None
-            self.processed += 1
-        return True
+            self.current_workflow_id = workflow_id
+            heartbeat_stop, heartbeat_thread = self._start_heartbeat(workflow_id)
+            try:
+                executor(workflow_id)
+            except Exception:
+                logger.exception(
+                    "workflow_executor_crashed",
+                    extra={"extra_fields": {"worker_id": self.worker_id, "workflow_id": str(workflow_id)}},
+                )
+            finally:
+                heartbeat_stop.set()
+                heartbeat_thread.join(timeout=5)
+                self.current_workflow_id = None
+                self.processed += 1
+            return True
 
     # ---------------------------------------------------------------- helpers
 
@@ -207,9 +239,6 @@ class WorkflowWorker:
         return stop_event, thread
 
     def _fail_unknown_type(self, workflow_id: uuid.UUID, workflow_type: str) -> None:
-        from app.models.enums import WorkflowStatus
-        from app.models.workflow import WorkflowRun
-
         with SessionLocal() as db:
             workflow = db.get(WorkflowRun, workflow_id)
             if workflow is not None:

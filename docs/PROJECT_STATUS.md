@@ -1,6 +1,6 @@
 # PROJECT_STATUS — Feature Tracker
 
-**Last updated:** 2026-11-23
+**Last updated:** 2026-11-24
 **Source of truth for what is implemented.** A feature is `IMPLEMENTED` only when backend logic, API, and (where applicable) UI exist and are exercised by tests. UI-only or file-only presence is `IN_PROGRESS`, never `IMPLEMENTED`.
 
 Status vocabulary: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `BLOCKED` · `DEFERRED`
@@ -92,9 +92,9 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 |---|---|---|---|---|---|
 | OBS-01 | Structured JSON logs (secret-free) | TESTED | P0 | `core/logging.py` | — |
 | OBS-02 | Pipeline trace per workflow + monitoring API | TESTED | P1 | `services/pipeline_trace.py` | — |
-| OBS-03 | **OpenTelemetry tracing (spans per stage/agent/LLM call, TraceId propagation)** | **NOT_STARTED** | P1 | Phase 7 | Worker propagation included |
-| OBS-04 | **Metrics (workflow duration, queue depth, token usage, publish success)** | **NOT_STARTED** | P1 | Phase 7 | Optional OTLP endpoint |
-| OBS-05 | **Error Center + audit browsing UI** | **IN_PROGRESS** | P1 | Phase 2/7 | Audit browsing shipped in `/admin`; dedicated Error Center remains for Phase 7 |
+| OBS-03 | **OpenTelemetry tracing (spans per request/workflow/LLM/publish, TraceId in logs)** | **TESTED** | P1 | `telemetry.py`, `main.py`, `services/workflows.py`, `worker.py`, `providers/llm/client.py` | Off by default; OTLP/HTTP export optional; no secrets in attributes |
+| OBS-04 | **Metrics (workflow duration, queue depth, token usage, publish success)** | **TESTED** | P1 | `telemetry.py` | `cafetadris.workflow.duration`, `.queue.depth`, `.llm.tokens`, `.publishing.sends`; optional Grafana stack (`--profile observability`) |
+| OBS-05 | **Error Center + audit browsing UI** | **TESTED** | P1 | `api/v1/admin.py` (`/admin/errors`), `app/admin/errors/page.tsx` | Failed workflows + failed publishing jobs + failure audit events in one admin view; audit browsing in `/admin` since Phase 2 |
 
 ## G. Security & Ops
 
@@ -120,15 +120,16 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 ---
 
-## Verification snapshot (2026-11-23, after Phase 6)
+## Verification snapshot (2026-11-24, after Phase 7)
 
-- Backend: `pytest -q` → **388 passed** (isolated `cafetadris_test` DB; 32 Phase 6 tests)
-- Lint: `ruff check app` + Phase 2/5/6 test files → clean
-- Frontend: `npm run typecheck` → clean; `npm run build` → success (routes incl. `/login`, `/admin`, `/manage`, `/blog/**`, `/publishing`)
+- Backend: `pytest -q` → **403 passed** (isolated `cafetadris_test` DB; 33 Phase 6 + 14 Phase 7 tests)
+- Lint: `ruff check app` + Phase 2/5/6/7 test files → clean
+- Frontend: `npm run typecheck` → clean; `npm run build` → success (routes incl. `/login`, `/admin`, `/admin/errors`, `/manage`, `/blog/**`, `/publishing`)
 - Migrations: single head `d6a1b3c5e7f9`; Phase 6 migration applied to the dev database
 - Auth matrix: admin unrestricted; AI/Academic managers see and mutate only their category; forced password change blocks the API until completed
 - Blog guarantees: only `published` articles are public (draft/scheduled 404); publish requires APPROVED; bodies sanitized server-side; public reads need no token while `/blog/studio` stays authenticated and scoped
 - Telegram guarantees: only APPROVED telegram items are queued; one job per item (`sent` can never re-queue); policy can automate queueing but never bypasses the approval gate; all sends go through the durable outbox with recorded attempts and captured message ids
+- Telemetry guarantees: disabled by default (no SDK, no network); enabled only via `OTEL_ENABLED=true`/OTLP endpoint; spans carry ids/outcomes/token counts — never prompts, bodies, tokens or connection strings; shutdown is reference-counted so an app restart cannot kill another owner's providers
 
 ## Phase 6 implementation notes (2026-11-23)
 
@@ -137,6 +138,14 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 - **Failures are explainable.** Every execution writes a `publishing_attempts` row (error code, HTTP status, duration); 429 keeps the exact `retry_after`, other errors back off exponentially, and a `BusinessRuleError` (permanent) fails immediately without burning retries.
 - **Captured messages.** `telegram_messages` stores every message id actually produced (including follow-up chunks of long posts) with a text preview, linked to the content item — the publication reference is `telegram:<channel>:<message_id>`.
 - **Never fail the approval.** The auto-enqueue hook in `review_content_item` is best-effort: an outbox error is logged and rolled back, and the human approval decision stands.
+
+## Phase 7 implementation notes (2026-11-24)
+
+- **Off by default, zero overhead.** Without `OTEL_ENABLED`/OTLP endpoint the SDK is never installed — the app runs against the no-op API providers; instrumentation calls degrade to no-ops.
+- **Executors swallow failures, spans don't.** Workflow executors persist the FAILED status and return (never raise), so the span wrapper reads the outcome from the workflow row and marks the span ERROR itself — a failed workflow is always visible in the trace.
+- **Shutdown is reference-counted.** Each `setup_telemetry` activation holds one shutdown reference; the app lifespan releases only its own, so embedded SDKs (tests, embeddings of the app) are never torn down by an unrelated lifecycle.
+- **Trace ⇄ log join.** `JsonFormatter` injects `trace_id`/`span_id` into every log line written inside an active span — grep a log line, open the trace.
+- **Error Center is a read model.** `/admin/errors` unions three real sources (failed `workflow_runs`, failed `publishing_jobs`, `%failed%` audit events) with counts; no new tables, no demo data.
 
 ## Phase 5 implementation notes (2026-11-23)
 
