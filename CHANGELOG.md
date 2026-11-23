@@ -9,6 +9,41 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-11-23 — Phase 6: Telegram publishing)
+
+- **Publishing schema** (migration `d6a1b3c5e7f9`): `publishing_policies`
+  (per category×channel), durable `publishing_jobs` outbox (unique per content
+  item×channel + idempotency key), `publishing_attempts` log and
+  `telegram_messages` capture.
+- **Telegram provider** (`providers/telegram/`): `sendMessage`/`sendPhoto`
+  adapter over the Bot API; HTTP 429 raises `TelegramRateLimited` with the
+  exact `retry_after`; the bot token is read from the environment as a secret
+  and never logged. In-memory `FakeTelegramClient` for tests.
+- **Limits and splitting**: messages split at 4096 characters on paragraph
+  boundaries; photo captions capped at 1024 with the remainder sent as
+  follow-up messages. The API never receives an oversized payload.
+- **Policy engine**: no policy row means manual publishing with mandatory final
+  approval; `auto_publish=True` queues a job automatically when a reviewer
+  approves (the APPROVED gate is never bypassed); `enabled=False` refuses
+  queueing. Per-category target channel overrides
+  `TELEGRAM_CHANNEL_USERNAME` (both env spellings accepted).
+- **Durable scheduling**: pending/scheduled jobs are claimed by the worker
+  (`FOR UPDATE SKIP LOCKED`) on every poll; `send_now` executes synchronously;
+  failures back off exponentially (5s×2ⁿ), rate limits wait exactly as told,
+  and jobs become terminally `failed` after the configured attempts.
+- **Idempotency**: one job per content item×channel; re-enqueue returns the
+  existing job; sent jobs can never be queued or sent again.
+- **Publishing API** `/api/v1/publishing/**`: policy matrix, ready-to-send
+  candidates, preview, enqueue (optionally scheduled), job list/detail with
+  attempts and captured messages, cancel/retry/send-now/process-due — all
+  category-scoped and role-guarded (editor queues, reviewer-or-editor sends).
+- **Publishing UI** `/publishing`: policy matrix per category, candidates with
+  preview, queue and schedule, job history with status, attempts, message ids
+  and actions (send/cancel/retry/process-due).
+- Worker integration: `WorkflowWorker` drains the publishing outbox on every
+  poll in an isolated session — a publishing crash can never block workflows.
+- 32 Phase 6 tests (388 total green); `ruff`, `typecheck`, `build` clean.
+
 ### Added (2026-11-23 — Phase 5: blog platform)
 
 - **Blog articles** (migration `c5f7a9b1d3e2`): `blog_articles` with unique slug

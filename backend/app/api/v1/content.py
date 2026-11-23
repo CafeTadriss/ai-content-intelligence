@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -52,6 +53,8 @@ from app.services.quality import QualityControlService
 from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["content"])
+
+logger = logging.getLogger(__name__)
 
 
 def _content_repo(db: Annotated[Session, Depends(get_db)]) -> ContentRepository:
@@ -422,6 +425,22 @@ def review_content_item(
     repo.db.commit()
     refresh_package_statuses(repo.db, item.discovery_cycle_id)
     repo.db.commit()
+    if payload.decision == ContentReviewDecision.APPROVED:
+        # Phase 6: a category policy may opt into automatic Telegram publishing.
+        # Queueing happens only after the human approval is committed, and a
+        # failure here must never undo or fail the approval itself.
+        from app.services.telegram_publishing import TelegramPublishingService
+
+        try:
+            TelegramPublishingService(repo.db).auto_enqueue(
+                item_id, actor=payload.reviewer_id or "system"
+            )
+        except Exception:
+            repo.db.rollback()
+            logger.exception(
+                "telegram_auto_enqueue_failed",
+                extra={"extra_fields": {"content_item_id": str(item_id)}},
+            )
     item = repo.get_item(item_id)
     return _item_read(item)  # type: ignore[arg-type]
 

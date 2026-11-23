@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -199,6 +199,22 @@ class Settings(BaseSettings):
     telegram_academic_signature: str = "@konkoorMBA | دپارتمان MBA"
     telegram_academic_series: str = "چراغ مطالعه"
     telegram_academic_closing: str = "بیایید با هم یاد بگیریم چطور بهتر یاد بگیریم."
+
+    # Telegram publishing (Phase 6). The bot token is secret and must only come
+    # from the environment; it is never logged or returned by the API.
+    telegram_bot_token: SecretStr | None = None
+    # The mandate spells the variable ``TELEGRAM_CHANNE_USERNAME``; the standard
+    # spelling is accepted as an alias so both work.
+    telegram_channel_username: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("TELEGRAM_CHANNEL_USERNAME", "TELEGRAM_CHANNE_USERNAME"),
+    )
+    telegram_api_base_url: str = "https://api.telegram.org"
+    telegram_timeout_seconds: float = 20.0
+    telegram_max_attempts: int = 3
+    telegram_retry_base_seconds: int = 5
+    telegram_max_text_length: int = 4096
+    telegram_max_caption_length: int = 1024
 
     @field_validator("log_level")
     @classmethod

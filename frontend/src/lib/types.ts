@@ -928,3 +928,100 @@ export interface BlogCategoryPublic {
   name: string;
   count: number;
 }
+
+export interface PublishingPolicy {
+  id: string | null;
+  category_id: string;
+  category_slug: string;
+  category_name: string;
+  channel: string;
+  enabled: boolean;
+  auto_publish: boolean;
+  target_channel: string | null;
+  configured: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface PublishingPreview {
+  content_item_id: string;
+  title: string | null;
+  category_slug: string;
+  eligible: boolean;
+  reason: string | null;
+  policy: {
+    enabled: boolean;
+    auto_publish: boolean;
+    target_channel: string | null;
+    configured: boolean;
+  };
+  kind: "message" | "photo";
+  character_count: number;
+  chunks: string[] | null;
+  caption: string | null;
+  remainder: string[] | null;
+  photo_asset_id: string | null;
+}
+
+export interface PublishingAttempt {
+  id: string;
+  attempt_number: number;
+  status: string;
+  error_code: string | null;
+  error_message: string | null;
+  http_status: number | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface TelegramMessageRead {
+  id: string;
+  chat_username: string;
+  message_id: string;
+  kind: string;
+  text_preview: string | null;
+  sent_at: string;
+}
+
+export interface PublishingJob {
+  id: string;
+  content_item_id: string;
+  channel: string;
+  status: "pending" | "scheduled" | "running" | "sent" | "failed" | "cancelled";
+  attempts: number;
+  max_attempts: number;
+  scheduled_at: string | null;
+  next_attempt_at: string | null;
+  sent_at: string | null;
+  last_error: string | null;
+  message_id: string | null;
+  target_channel: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  title: string | null;
+  topic_title: string;
+  category_id: string | null;
+  category_slug: string;
+  category_name: string;
+}
+
+export interface PublishingJobDetail extends PublishingJob {
+  payload: Record<string, unknown>;
+  attempts_log: PublishingAttempt[];
+  messages: TelegramMessageRead[];
+}
+
+export interface PublishingJobList {
+  items: PublishingJob[];
+  total: number;
+}
+
+export const PUBLISHING_JOB_LABELS: Record<string, string> = {
+  pending: "در صف",
+  scheduled: "زمان‌بندی‌شده",
+  running: "در حال ارسال",
+  sent: "ارسال‌شده",
+  failed: "ناموفق",
+  cancelled: "لغوشده",
+};

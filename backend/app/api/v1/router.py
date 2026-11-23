@@ -17,6 +17,7 @@ from app.api.v1 import (
     keywords,
     monitoring,
     opportunities,
+    publishing,
     research,
     selections,
     source_discovery,
@@ -46,4 +47,5 @@ api_router.include_router(selections.router)
 api_router.include_router(research.router)
 api_router.include_router(content.router)
 api_router.include_router(blog.router)
+api_router.include_router(publishing.router)
 api_router.include_router(writer_config.router)

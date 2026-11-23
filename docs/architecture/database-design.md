@@ -23,9 +23,10 @@
 | `d4e8b2c7f910` | `runtime_settings` (key/value JSONB) for writer-config limits. |
 | `e8f1a2b3c4d5` | Phase 1: `topic_clusters`, `audit_events`, `users`, `image_provider_configs`, `image_guidelines`, `visual_briefs`, `image_assets`, `content_plans`, `content_revisions`; `topics.cluster_id`; durable-queue columns on `workflow_runs` (attempts, max_attempts, claimed_by, claimed_at, heartbeat_at, idempotency_key); `research_briefs.validation_status` + `limitations`; `content_items.revision_count`, `publication_status`, `published_at`, `publication_reference`. |
 | `b1c2d3e4f5a6` | Phase 2: `users.must_change_password`, `user_categories` (category-scoped RBAC). |
-| `c5f7a9b1d3e2` (head) | Phase 5: `blog_articles` (unique slug + content item, SEO fields, lifecycle, schedule/publish timestamps, cover asset). |
+| `c5f7a9b1d3e2` | Phase 5: `blog_articles` (unique slug + content item, SEO fields, lifecycle, schedule/publish timestamps, cover asset). |
+| `d6a1b3c5e7f9` (head) | Phase 6: `publishing_policies`, `publishing_jobs` (outbox, unique item×channel + idempotency key), `publishing_attempts`, `telegram_messages`. |
 
-**Planned (Phase 6, additive):** `publishing_policies` (category×channel), `publishing_jobs` + `publishing_attempts` (idempotency, retry, message-id capture), `telegram_messages`, `notifications` (optional, only if an in-panel inbox is justified).
+**Remaining (optional):** `notifications` (only if an in-panel inbox is justified).
 
 ## 3. Entity map (verified against models)
 
@@ -51,6 +52,7 @@
 - `users` (email unique-lower, PBKDF2 hash, role, is_active, last_login_at), `audit_events` (actor, entity, details).
 - `input_sources` (the shared Input Contract record; manual vs automated origin; processing status; dedup keys), `category_discovery_settings`, `rss_feeds`, `source_discovery_runs`.
 - `published_content` (pgvector archive for duplicate detection; provenance metadata).
+- `publishing_policies` (category×channel; default manual + mandatory final approval, `auto_publish` opt-in, per-category target channel) → `publishing_jobs` (durable outbox: status pending/scheduled/running/sent/failed/cancelled, attempts, next_attempt_at, payload snapshot, captured message id) → `publishing_attempts` (per-try error code/HTTP status/duration) and `telegram_messages` (chat+message id, kind, preview).
 - `blog_articles` (public editorial layer over an approved blog `content_item`: unique slug, title/excerpt/meta, sanitized `body_html`, lifecycle status, schedule/publish timestamps, cover asset, author/reviewer audit trail).
 - `user_categories` (user↔category scope for editors), `users.must_change_password`.
 - `runtime_settings`, `prompt_templates` (versioned + SHA-256 checksums), `llm_usage`.
@@ -60,6 +62,7 @@
 - Approval validity (15/15) is enforced in services; DB constrains selection uniqueness.
 - Duplicate publishing is blocked by the gate before any publication status changes.
 - Blog visibility is status-derived: only `status='published'` rows are served publicly; drafts/scheduled are 404. One article per content item is a DB unique constraint.
+- Telegram sends are idempotent by schema: `uq_publishing_jobs_item_channel` (one job per item) plus the already-published guard; only APPROVED content is ever queued and a sent job can never be re-queued.
 - `users.email` uniqueness is case-insensitive (functional index).
 - Workflows: partial unique index blocks concurrent same-type runs; claim/heartbeat columns enable safe multi-worker leases.
 

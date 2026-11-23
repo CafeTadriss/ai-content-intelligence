@@ -76,9 +76,11 @@ All settings are environment-based (`backend/app/core/config.py`, pydantic-setti
 
 `NEXT_PUBLIC_API_URL` (browser-visible API base; **build-time** in Docker).
 
-## Telegram (Phase 6)
+## Telegram publishing (Phase 6)
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNE_USERNAME` (mandate spelling) and the standard alias `TELEGRAM_CHANNEL_USERNAME` — precedence: the mandate name when both are set. To be documented fully with the publisher.
+`TELEGRAM_BOT_TOKEN` — the bot token (secret; without it jobs stay queued and the UI reports the token as unconfigured). `TELEGRAM_CHANNEL_USERNAME` — the default target channel (`@username` or numeric chat id); the mandate's spelling `TELEGRAM_CHANNE_USERNAME` is accepted as an alias and takes precedence when both are set. Optional tuning: `TELEGRAM_API_BASE_URL` (default `https://api.telegram.org`), `TELEGRAM_TIMEOUT_SECONDS` (20), `TELEGRAM_MAX_ATTEMPTS` (3), `TELEGRAM_RETRY_BASE_SECONDS` (5, exponential ×2ⁿ), `TELEGRAM_MAX_TEXT_LENGTH` (4096), `TELEGRAM_MAX_CAPTION_LENGTH` (1024).
+
+Behavior: no policy row = manual publishing with mandatory final approval; a per-category policy (`/publishing`) can enable automatic queueing after approval and set its own target channel. Only APPROVED content is ever queued; one job per content item; sent jobs cannot be re-sent. Every attempt is recorded with its error code, HTTP status and duration; 429 responses wait exactly `retry_after`, other errors back off exponentially.
 
 ## Production validation rules
 

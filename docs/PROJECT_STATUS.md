@@ -75,16 +75,16 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 | BLOG-06 | **Scheduled publishing (worker-independent tick)** | **TESTED** | P0 | `services/blog.py` (`publish_due`), `api/v1/blog.py` | `test_phase5_blog.py` | `POST /blog/studio/articles/publish-due`; only `scheduled` rows with due time; audit event per publish; publishing also archives content for duplicate detection (best-effort, never fails the publish) |
 | BLOG-07 | **Create from approved content candidates** | **TESTED** | P0 | `services/blog.py` (`candidates`), `app/blog/studio/page.tsx` | `test_phase5_blog.py` | `GET /blog/studio/candidates`: approved blog items without an article; scoped by category |
 
-## E. Publishing — Telegram (mandate §12)
+## E. Publishing — Telegram (mandate §12) — Phase 6 DONE
 
-| ID | Feature | Status | Priority | Files | Gaps |
-|---|---|---|---|---|---|
-| TG-01 | **Bot provider (sendMessage/sendPhoto + caption limits)** | **NOT_STARTED** | P0 | Phase 6 | Token only via env; never logged |
-| TG-02 | **Publishing jobs/attempts + idempotency + retry** | **NOT_STARTED** | P0 | Phase 6 migration + services | `workflow_runs.idempotency_key` pattern reused |
-| TG-03 | **Scheduling (worker-based, browser-independent)** | **NOT_STARTED** | P0 | Phase 6 | Timezone-aware |
-| TG-04 | **Publishing policy engine (category×channel)** | **NOT_STARTED** | P0 | Phase 6 | Default: mandatory final approval (owner decision 2026-11-22) |
-| TG-05 | **Publish UI (preview, send, schedule, cancel, history)** | **NOT_STARTED** | P0 | Phase 6 | Message ID + status captured |
-| TG-06 | Env names: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNE_USERNAME` (+ standard alias) | **NOT_STARTED** | P1 | Phase 6 | Mandate name kept; alias documented |
+| ID | Feature | Status | Priority | Files | Tests | Notes |
+|---|---|---|---|---|---|---|
+| TG-01 | **Bot provider (sendMessage/sendPhoto + caption limits)** | **TESTED** | P0 | `providers/telegram/` | `test_phase6_telegram.py` | Token only via env (`SecretStr`, never logged); 429 → `TelegramRateLimited` with exact `retry_after`; text 4096 / caption 1024 limits enforced by splitting, never oversized sends |
+| TG-02 | **Publishing jobs/attempts + idempotency + retry** | **TESTED** | P0 | `models/publishing.py`, `services/telegram_publishing.py` | `test_phase6_telegram.py` | Unique `(content_item_id, channel)` + `idempotency_key`; every attempt recorded with error code/status/duration; exponential backoff (5s×2ⁿ), exact retry_after for 429; terminal `failed` after max attempts |
+| TG-03 | **Scheduling (worker-based, browser-independent)** | **TESTED** | P0 | `services/telegram_publishing.py` (`process_due`), `worker.py` | `test_phase6_telegram.py` | Worker tick claims due jobs `FOR UPDATE SKIP LOCKED`; scheduled jobs publish at their time; no-token state leaves jobs queued instead of burning attempts |
+| TG-04 | **Publishing policy engine (category×channel)** | **TESTED** | P0 | `models/publishing.py`, `api/v1/publishing.py` | `test_phase6_telegram.py` | Default (no row) = manual + mandatory final approval; `auto_publish=True` queues on approval (never bypasses APPROVED); `enabled=False` refuses queueing |
+| TG-05 | **Publish UI (preview, send, schedule, cancel, history)** | **TESTED** | P0 | `app/publishing/page.tsx`, `api/v1/publishing.py` | `test_phase6_telegram.py` | `/publishing`: policy matrix per category, candidates with preview + enqueue + schedule, job list with send-now/cancel/retry, attempts + captured message ids |
+| TG-06 | Env names: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNE_USERNAME` (+ standard alias) | **TESTED** | P1 | `core/config.py` | `test_phase6_telegram.py` | `AliasChoices` accepts both; policy `target_channel` overrides the global default |
 
 ## F. Observability (mandate §15)
 
@@ -120,14 +120,23 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 ---
 
-## Verification snapshot (2026-11-23, after Phase 5)
+## Verification snapshot (2026-11-23, after Phase 6)
 
-- Backend: `pytest -q` → **356 passed** (isolated `cafetadris_test` DB)
-- Lint: `ruff check app` + Phase 2/5 test files → clean
-- Frontend: `npm run typecheck` → clean; `npm run build` → success (routes incl. `/login`, `/admin`, `/manage`, `/blog`, `/blog/[slug]`, `/blog/studio`, `/blog/studio/[id]`)
-- Migrations: single head `c5f7a9b1d3e2`; Phase 5 migration applied to the dev database
+- Backend: `pytest -q` → **388 passed** (isolated `cafetadris_test` DB; 32 Phase 6 tests)
+- Lint: `ruff check app` + Phase 2/5/6 test files → clean
+- Frontend: `npm run typecheck` → clean; `npm run build` → success (routes incl. `/login`, `/admin`, `/manage`, `/blog/**`, `/publishing`)
+- Migrations: single head `d6a1b3c5e7f9`; Phase 6 migration applied to the dev database
 - Auth matrix: admin unrestricted; AI/Academic managers see and mutate only their category; forced password change blocks the API until completed
 - Blog guarantees: only `published` articles are public (draft/scheduled 404); publish requires APPROVED; bodies sanitized server-side; public reads need no token while `/blog/studio` stays authenticated and scoped
+- Telegram guarantees: only APPROVED telegram items are queued; one job per item (`sent` can never re-queue); policy can automate queueing but never bypasses the approval gate; all sends go through the durable outbox with recorded attempts and captured message ids
+
+## Phase 6 implementation notes (2026-11-23)
+
+- **The outbox is the scheduler.** Telegram sends are durable `publishing_jobs` rows; the worker tick (`WorkflowWorker._process_publishing`) and the manual `POST /publishing/process-due` both call `process_due`, so browser tabs are never responsible for sending.
+- **Idempotency is structural.** `uq_publishing_jobs_item_channel` plus the "already published" guard make a double-post impossible through the API; `send_now` on a sent job is a no-op returning the same job.
+- **Failures are explainable.** Every execution writes a `publishing_attempts` row (error code, HTTP status, duration); 429 keeps the exact `retry_after`, other errors back off exponentially, and a `BusinessRuleError` (permanent) fails immediately without burning retries.
+- **Captured messages.** `telegram_messages` stores every message id actually produced (including follow-up chunks of long posts) with a text preview, linked to the content item — the publication reference is `telegram:<channel>:<message_id>`.
+- **Never fail the approval.** The auto-enqueue hook in `review_content_item` is best-effort: an outbox error is logged and rolled back, and the human approval decision stands.
 
 ## Phase 5 implementation notes (2026-11-23)
 

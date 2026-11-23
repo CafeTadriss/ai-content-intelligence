@@ -18,6 +18,7 @@ from app.models.intelligence import (
     UserCategory,
     VisualBrief,
 )
+from app.models.publishing import PublishingAttempt, PublishingJob, PublishingPolicy, TelegramMessage
 from app.models.research import ResearchBrief, ResearchRun, ResearchSource
 from app.models.settings import RuntimeSetting
 from app.models.sources import (
@@ -48,6 +49,9 @@ __all__ = [
     "LLMUsage",
     "PromptTemplate",
     "PublishedContent",
+    "PublishingAttempt",
+    "PublishingJob",
+    "PublishingPolicy",
     "QualityCheck",
     "ResearchBrief",
     "ResearchRun",
@@ -55,6 +59,7 @@ __all__ = [
     "RssFeed",
     "RuntimeSetting",
     "SourceDiscoveryRun",
+    "TelegramMessage",
     "Topic",
     "TopicApproval",
     "TopicCluster",

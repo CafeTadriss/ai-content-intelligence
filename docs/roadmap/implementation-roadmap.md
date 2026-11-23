@@ -62,10 +62,23 @@ Delivered:
 - [x] Frontend: `/blog` (search + category), `/blog/[slug]` (SEO metadata, related), `/blog/studio` (lifecycle + candidates), `/blog/studio/[id]` (editor + sanitized preview); sidebar links
 - [x] 16 Phase 5 tests (356 total green), `typecheck` + `build` clean
 
-## Phase 6 — Telegram Publishing
+## Phase 6 — Telegram Publishing ✅ DONE (2026-11-23)
 
 Scope: `providers/telegram/` adapter (sendMessage/sendPhoto, caption limits + split policy); `publishing_policies` + `publishing_jobs/attempts` + `telegram_messages` migrations; policy engine (category×channel; default final-approval); manual/scheduled/auto-after-approval modes; worker-based scheduler; retry/backoff/429; idempotency; message-id capture; Publish UI (preview/send/schedule/cancel/history).
 Acceptance: policy matrix tests; duplicate-send prevention; schedule+cancel; failure capture with retry; all with fakes.
+
+Delivered:
+
+- [x] Migration `d6a1b3c5e7f9`: `publishing_policies`, `publishing_jobs` (unique item×channel + idempotency key), `publishing_attempts`, `telegram_messages` (unique chat+message id)
+- [x] Bot adapter with httpx: `sendMessage`/`sendPhoto`; 429 → `TelegramRateLimited(retry_after)`; transport errors classified; token never logged
+- [x] Formatting: text split at 4096 on paragraph boundaries; photo caption 1024 + follow-up messages
+- [x] Policy engine: default manual + mandatory final approval; `auto_publish` queues after approval; `enabled=False` refuses; per-category target channel overrides `TELEGRAM_CHANNEL_USERNAME`
+- [x] Durable outbox: enqueue (idempotent), schedule, cancel, retry, send-now, `process_due` claimed `FOR UPDATE SKIP LOCKED`; worker tick integrated in `WorkflowWorker`
+- [x] Failure handling: attempts log (code/http/status/duration), exponential backoff, exact 429 wait, terminal failed, manual retry resets
+- [x] Message capture: `telegram_messages` per sent chunk + `publication_reference=telegram:<channel>:<message_id>`, item marked published
+- [x] API `/api/v1/publishing/**`: policies matrix, candidates, preview, enqueue, jobs list/detail, cancel/retry/send-now/process-due — scoped + role-guarded
+- [x] UI `/publishing`: policy matrix, ready-to-send candidates with preview, job history with actions and attempt/message detail
+- [x] 32 Phase 6 tests (388 total green); `ruff`, `typecheck`, `build` clean
 
 ## Phase 7 — Observability & Production Readiness
 

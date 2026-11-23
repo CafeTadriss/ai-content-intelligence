@@ -62,6 +62,12 @@ export function Sidebar() {
     blogLinks.push({ href: "/blog/studio", label: "استودیو بلاگ", icon: "✒" });
   }
   groups.splice(3, 0, { title: "بلاگ", links: blogLinks });
+  if (!authEnabled || (user && ["admin", "editor", "reviewer"].includes(user.role))) {
+    groups.splice(4, 0, {
+      title: "انتشار",
+      links: [{ href: "/publishing", label: "انتشار تلگرام", icon: "➤" }],
+    });
+  }
   if (user?.is_admin) {
     groups.unshift({
       title: "مدیریت سیستم",

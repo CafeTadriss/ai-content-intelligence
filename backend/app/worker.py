@@ -102,6 +102,8 @@ class WorkflowWorker:
     def run_once(self) -> bool:
         """Recover stale leases, then claim and execute at most one run."""
 
+        published = self._process_publishing()
+
         with SessionLocal() as db:
             recovered = WorkflowRunRepository(db).recover_stale(
                 lease_seconds=self.settings.workflow_worker_lease_seconds,
@@ -118,7 +120,7 @@ class WorkflowWorker:
             workflow = WorkflowRunRepository(db).claim_next(worker_id=self.worker_id)
             self.last_poll_at = datetime.now(UTC)
             if workflow is None:
-                return False
+                return published
             workflow_id = workflow.id
             workflow_type = workflow.workflow_type
 
@@ -154,6 +156,33 @@ class WorkflowWorker:
         return True
 
     # ---------------------------------------------------------------- helpers
+
+    def _process_publishing(self) -> bool:
+        """Publish due Telegram jobs (Phase 6 outbox tick).
+
+        Runs on every poll, before workflow claiming, in its own session so a
+        publishing failure can never block or roll back a workflow. Returns
+        ``True`` when at least one job was processed (the loop then skips the
+        sleep and keeps draining).
+        """
+
+        try:
+            from app.services.telegram_publishing import TelegramPublishingService
+
+            with SessionLocal() as db:
+                processed = TelegramPublishingService(db).process_due(limit=5)
+        except Exception:
+            logger.exception(
+                "publishing_tick_failed",
+                extra={"extra_fields": {"worker_id": self.worker_id}},
+            )
+            return False
+        if processed:
+            logger.info(
+                "publishing_jobs_processed",
+                extra={"extra_fields": {"worker_id": self.worker_id, "count": len(processed)}},
+            )
+        return bool(processed)
 
     def _start_heartbeat(self, workflow_id: uuid.UUID) -> tuple[threading.Event, threading.Thread]:
         stop_event = threading.Event()
