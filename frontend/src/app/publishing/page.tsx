@@ -53,8 +53,10 @@ export default function PublishingPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
 
-  const actor = user?.full_name || user?.email || "editor";
-  const canSend = !user || user.is_admin || ["editor", "reviewer"].includes(user.role);
+  const actor = user?.username || user?.full_name || "editor";
+  // Publishing mutations are exclusive to the super admin. Content managers
+  // get the full read-only surface (policies, queue, previews, history).
+  const canManage = !user || user.is_admin;
 
   const policies = useResource<PublishingPolicy[]>("publishing:policies", () =>
     apiGet<PublishingPolicy[]>("/publishing/policies"),
@@ -137,13 +139,22 @@ export default function PublishingPage() {
         title="انتشار در تلگرام"
         subtitle="سیاست انتشار هر دسته را تعیین کنید، محتوای تأییدشده را پیش‌نمایش و در صف ارسال قرار دهید؛ هر ارسال با شناسه پیام ثبت می‌شود."
         actions={
-          <div className="button-row">
-            <button type="button" className="button button-ghost" onClick={processDue} disabled={busy !== null}>
-              پردازش صف سررسیده
-            </button>
-          </div>
+          canManage ? (
+            <div className="button-row">
+              <button type="button" className="button button-ghost" onClick={processDue} disabled={busy !== null}>
+                پردازش صف سررسیده
+              </button>
+            </div>
+          ) : null
         }
       />
+
+      {!canManage ? (
+        <InlineAlert tone="info" title="دسترسی فقط‌خواندنی">
+          سیاست‌های انتشار، صف کردن و ارسال به تلگرام فقط توسط مدیر ارشد انجام می‌شود. می‌توانید وضعیت،
+          پیش‌نمایش و تاریخچه را ببینید.
+        </InlineAlert>
+      ) : null}
 
       {error ? (
         <InlineAlert tone="error" title="عملیات انجام نشد">
@@ -172,6 +183,7 @@ export default function PublishingPage() {
             policies={policies.data ?? []}
             actor={actor}
             busy={busy !== null}
+            readOnly={!canManage}
             onSaved={(done) => {
               setNotice(done);
               reloadAll();
@@ -245,7 +257,7 @@ export default function PublishingPage() {
                         <button
                           type="button"
                           className="button button-small"
-                          disabled={busy !== null || !canSend}
+                          disabled={busy !== null || !canManage}
                           onClick={() => enqueue(candidate)}
                         >
                           صف کردن
@@ -331,7 +343,7 @@ export default function PublishingPage() {
                         >
                           جزئیات
                         </button>
-                        {job.status !== "sent" && job.status !== "running" && canSend ? (
+                        {job.status !== "sent" && job.status !== "running" && canManage ? (
                           <button
                             type="button"
                             className="button button-success button-small"
@@ -341,7 +353,7 @@ export default function PublishingPage() {
                             ارسال فوری
                           </button>
                         ) : null}
-                        {job.status === "failed" ? (
+                        {job.status === "failed" && canManage ? (
                           <button
                             type="button"
                             className="button button-small"
@@ -351,7 +363,7 @@ export default function PublishingPage() {
                             تلاش مجدد
                           </button>
                         ) : null}
-                        {(job.status === "pending" || job.status === "scheduled") ? (
+                        {(job.status === "pending" || job.status === "scheduled") && canManage ? (
                           <button
                             type="button"
                             className="button button-warning button-small"
@@ -482,6 +494,7 @@ function PolicyMatrix({
   policies,
   actor,
   busy,
+  readOnly,
   onSaved,
   onError,
   onBusy,
@@ -489,6 +502,7 @@ function PolicyMatrix({
   policies: PublishingPolicy[];
   actor: string;
   busy: boolean;
+  readOnly: boolean;
   onSaved: (message: string) => void;
   onError: (message: string) => void;
   onBusy: (key: string | null) => void;
@@ -535,6 +549,7 @@ function PolicyMatrix({
                 policy={policy}
                 busy={busy}
                 actor={actor}
+                readOnly={readOnly}
                 targets={targets}
                 setTargets={setTargets}
                 onSaved={onSaved}
@@ -555,6 +570,7 @@ function PolicyMatrix({
 function PolicyRow({
   policy,
   busy,
+  readOnly,
   targets,
   setTargets,
   onSaved,
@@ -564,6 +580,7 @@ function PolicyRow({
 }: {
   policy: PublishingPolicy;
   busy: boolean;
+  readOnly: boolean;
   actor: string;
   targets: Record<string, string>;
   setTargets: (next: Record<string, string>) => void;
@@ -588,6 +605,7 @@ function PolicyRow({
           <input
             type="checkbox"
             checked={enabled}
+            disabled={readOnly}
             onChange={(event) => setEnabled(event.target.checked)}
             aria-label={`فعال بودن انتشار برای ${policy.category_name}`}
           />
@@ -598,6 +616,7 @@ function PolicyRow({
           <input
             type="checkbox"
             checked={auto}
+            disabled={readOnly}
             onChange={(event) => setAuto(event.target.checked)}
             aria-label={`انتشار خودکار برای ${policy.category_name}`}
           />
@@ -606,6 +625,7 @@ function PolicyRow({
       <td>
         <input
           value={targets[policy.category_id] ?? policy.target_channel ?? ""}
+          disabled={readOnly}
           onChange={(event) => setTargets({ ...targets, [policy.category_id]: event.target.value })}
           placeholder="@channel"
           dir="ltr"
@@ -613,14 +633,18 @@ function PolicyRow({
         />
       </td>
       <td>
-        <button
-          type="button"
-          className="button button-small"
-          disabled={busy}
-          onClick={() => save(policy, enabled, auto)}
-        >
-          ذخیره
-        </button>
+        {readOnly ? (
+          <span className="muted small">فقط مشاهده</span>
+        ) : (
+          <button
+            type="button"
+            className="button button-small"
+            disabled={busy}
+            onClick={() => save(policy, enabled, auto)}
+          >
+            ذخیره
+          </button>
+        )}
       </td>
     </tr>
   );

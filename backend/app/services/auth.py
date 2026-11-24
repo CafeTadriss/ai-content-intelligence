@@ -21,6 +21,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import uuid
@@ -32,28 +33,53 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AuthenticationError, BusinessRuleError
+from app.domain.permissions import has_permission, permissions_for
 from app.models.enums import UserRole
 from app.models.intelligence import User, UserCategory
 from app.repositories.intelligence import AuditRepository
 
 _TOKEN_VERSION = "v1"
 _ALGORITHM = "pbkdf2_sha256"
+_USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,149}$")
+
+
+def normalize_username(value: str) -> str:
+    """Canonical username form: trimmed, lower-cased, no spaces."""
+    return (value or "").strip().lower()
+
+
+def validate_username(value: str) -> str:
+    normalized = normalize_username(value)
+    if not _USERNAME_PATTERN.match(normalized):
+        raise BusinessRuleError(
+            "Username must be 3-150 characters using letters, digits, dot, dash or underscore.",
+            details={"username": normalized},
+        )
+    return normalized
 
 
 @dataclass
 class Principal:
     user_id: uuid.UUID
-    email: str
+    email: str | None
     role: str
+    username: str = ""
     category_ids: list[uuid.UUID] | None = None
     full_name: str | None = None
     must_change_password: bool = False
+
+    @property
+    def permissions(self) -> list[str]:
+        return permissions_for(self.role)
 
     def is_admin(self) -> bool:
         return self.role == UserRole.ADMIN.value
 
     def can(self, *roles: str) -> bool:
         return self.role in roles
+
+    def has(self, permission) -> bool:
+        return has_permission(self.role, permission)
 
     def allowed_category_ids(self) -> list[uuid.UUID] | None:
         """Categories this principal may act on, or ``None`` for unrestricted.
@@ -100,16 +126,28 @@ class AuthService:
     def register(
         self,
         *,
-        email: str,
+        username: str | None = None,
         password: str,
         role: str,
+        email: str | None = None,
         full_name: str | None = None,
         actor: str = "system",
         category_ids: list[uuid.UUID] | None = None,
         must_change_password: bool = False,
     ) -> User:
-        normalized = (email or "").strip().lower()
-        if "@" not in normalized or len(normalized) > 255:
+        """Create an account.
+
+        ``username`` is the login identity. ``email`` is optional contact
+        metadata. For backwards compatibility (CLI/tests) a missing username is
+        derived from the email local-part; a missing email is left empty.
+        """
+        raw_username = (username or "").strip()
+        if not raw_username and email:
+            raw_username = email.split("@", 1)[0]
+        normalized_username = validate_username(raw_username)
+
+        normalized_email = (email or "").strip().lower() or None
+        if normalized_email is not None and ("@" not in normalized_email or len(normalized_email) > 255):
             raise BusinessRuleError("A valid email address is required.")
         if role not in {member.value for member in UserRole}:
             raise BusinessRuleError(
@@ -120,12 +158,15 @@ class AuthService:
             raise BusinessRuleError(
                 f"Password must be at least {self.settings.auth_min_password_length} characters long."
             )
-        if self.get_by_email(normalized) is not None:
+        if self.get_by_username(normalized_username) is not None:
+            raise BusinessRuleError("A user with this username already exists.")
+        if normalized_email is not None and self.get_by_email(normalized_email) is not None:
             raise BusinessRuleError("A user with this email already exists.")
 
         validated_categories = self._validate_category_ids(category_ids or [])
         user = User(
-            email=normalized,
+            username=normalized_username,
+            email=normalized_email,
             password_hash=hash_password(password, iterations=self.settings.auth_pbkdf2_iterations),
             full_name=(full_name or "").strip() or None,
             role=role,
@@ -142,7 +183,8 @@ class AuthService:
             entity_id=user.id,
             actor=actor,
             details={
-                "email": normalized,
+                "username": normalized_username,
+                "email": normalized_email,
                 "role": role,
                 "category_ids": [str(value) for value in validated_categories],
                 "must_change_password": must_change_password,
@@ -151,14 +193,23 @@ class AuthService:
         self.db.commit()
         return user
 
+    def get_by_username(self, username: str) -> User | None:
+        normalized = normalize_username(username)
+        if not normalized:
+            return None
+        return self.db.scalar(select(User).where(func_lower(User.username) == normalized))
+
     def get_by_email(self, email: str) -> User | None:
-        return self.db.scalar(select(User).where(func_lower(User.email) == (email or "").strip().lower()))
+        normalized = (email or "").strip().lower()
+        if not normalized:
+            return None
+        return self.db.scalar(select(User).where(func_lower(User.email) == normalized))
 
     def get(self, user_id: uuid.UUID) -> User | None:
         return self.db.get(User, user_id)
 
     def list_users(self) -> list[User]:
-        return list(self.db.scalars(select(User).order_by(User.email)))
+        return list(self.db.scalars(select(User).order_by(User.username)))
 
     def _validate_category_ids(self, category_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         """Deduplicate ids and ensure every category exists.
@@ -187,17 +238,32 @@ class AuthService:
 
     # ----------------------------------------------------------------- login
 
-    def authenticate(self, *, email: str, password: str, client_ip: str = "") -> tuple[User, str]:
-        identity = (email or "").strip().lower()
+    def authenticate(
+        self,
+        *,
+        username: str | None = None,
+        email: str | None = None,
+        password: str,
+        client_ip: str = "",
+    ) -> tuple[User, str]:
+        """Verify credentials.
+
+        Login is username-based. ``email`` is accepted as a compatibility alias
+        for the CLI/tests and resolves to the same account when no username
+        matches (legacy rows whose username was backfilled from the email).
+        """
+        identity = normalize_username(username or email or "")
         self._enforce_rate_limit(identity, client_ip)
-        user = self.get_by_email(identity)
+        user = self.get_by_username(identity)
+        if user is None and identity:
+            user = self.get_by_email(identity)
         # Always run a hash comparison so timing does not reveal whether the
-        # email exists; the generic message below does the same.
+        # account exists; the generic message below does the same.
         stored = user.password_hash if user is not None else hash_password("timing-equalizer")
         ok = verify_password(password or "", stored)
         if user is None or not ok:
             self._record_failed_attempt(identity, client_ip)
-            raise AuthenticationError("Email or password is incorrect.")
+            raise AuthenticationError("Username or password is incorrect.")
         if not user.is_active:
             raise AuthenticationError("This account is deactivated.")
 
@@ -207,7 +273,7 @@ class AuthService:
             event_type="user_login",
             entity_type="user",
             entity_id=user.id,
-            actor=user.email,
+            actor=user.username,
             details={},
         )
         self.db.commit()
@@ -221,12 +287,12 @@ class AuthService:
         new_password: str,
         actor: str | None = None,
     ) -> User:
-        """Verify the current password, set a new one, clear the forced flag."""
+        """Verify the current password and set a new one."""
         user = self.get(user_id)
         if user is None:
             raise AuthenticationError("User not found.")
         if not verify_password(current_password or "", user.password_hash):
-            self._record_failed_attempt(user.email, "")
+            self._record_failed_attempt(user.username, "")
             raise AuthenticationError("Current password is incorrect.")
         if len(new_password or "") < self.settings.auth_min_password_length:
             raise BusinessRuleError(
@@ -240,7 +306,7 @@ class AuthService:
             event_type="password_changed",
             entity_type="user",
             entity_id=user.id,
-            actor=actor or user.email,
+            actor=actor or user.username,
             details={},
         )
         self.db.commit()
@@ -250,6 +316,7 @@ class AuthService:
         self,
         *,
         user_id: uuid.UUID,
+        username: str | None = None,
         role: str | None = None,
         is_active: bool | None = None,
         full_name: str | None = None,
@@ -257,12 +324,22 @@ class AuthService:
         new_password: str | None = None,
         actor: str = "system",
     ) -> User:
-        """Admin user management. Every change is audited; password resets force
-        a change at next login (the reset value is never logged)."""
+        """Admin user management (the only way credentials change).
+
+        Every change is audited; the reset password value is never logged.
+        """
         user = self.get(user_id)
         if user is None:
             raise BusinessRuleError("User not found.")
         changes: dict[str, object] = {}
+        if username is not None:
+            normalized_username = validate_username(username)
+            if normalized_username != user.username:
+                existing = self.get_by_username(normalized_username)
+                if existing is not None and existing.id != user.id:
+                    raise BusinessRuleError("A user with this username already exists.")
+                changes["username"] = {"from": user.username, "to": normalized_username}
+                user.username = normalized_username
         if role is not None and role != user.role:
             if role not in {member.value for member in UserRole}:
                 raise BusinessRuleError(
@@ -283,7 +360,9 @@ class AuthService:
                     f"Password must be at least {self.settings.auth_min_password_length} characters long."
                 )
             user.password_hash = hash_password(new_password, iterations=self.settings.auth_pbkdf2_iterations)
-            user.must_change_password = True
+            # Credentials are administered centrally by the super admin; there
+            # is no forced-change-at-next-login flow.
+            user.must_change_password = False
             changes["password_reset"] = True
         if category_ids is not None:
             normalized = self._validate_category_ids(category_ids)
@@ -362,6 +441,7 @@ class AuthService:
     def issue_token(self, user: User) -> str:
         payload = {
             "sub": str(user.id),
+            "username": user.username,
             "email": user.email,
             "role": user.role,
             "exp": int(time.time()) + self.settings.auth_token_ttl_seconds,
@@ -374,6 +454,7 @@ class AuthService:
         """Load the full principal (category scope, flags) from the database."""
         return Principal(
             user_id=user.id,
+            username=user.username,
             email=user.email,
             role=user.role,
             category_ids=self.allowed_category_ids(user),
@@ -404,7 +485,12 @@ class AuthService:
             user_id = uuid.UUID(str(payload.get("sub")))
         except ValueError as exc:
             raise AuthenticationError("Malformed authentication token.") from exc
-        return Principal(user_id=user_id, email=str(payload.get("email", "")), role=str(payload.get("role", "")))
+        return Principal(
+            user_id=user_id,
+            username=str(payload.get("username", "")),
+            email=payload.get("email"),
+            role=str(payload.get("role", "")),
+        )
 
     def _sign(self, body: str) -> str:
         secret = self.settings.auth_secret_key
@@ -427,4 +513,11 @@ def func_lower(column):
     return func.lower(column)
 
 
-__all__ = ["AuthService", "Principal", "hash_password", "verify_password"]
+__all__ = [
+    "AuthService",
+    "Principal",
+    "hash_password",
+    "normalize_username",
+    "validate_username",
+    "verify_password",
+]

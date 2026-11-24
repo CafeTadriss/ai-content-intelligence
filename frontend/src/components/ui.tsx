@@ -145,11 +145,22 @@ export function EmptyState({
   );
 }
 
+export function Skeleton({ lines = 3, className = "" }: { lines?: number; className?: string }) {
+  const widths = ["w-45", "w-90", "w-70", "w-90", "w-30"];
+  return (
+    <div className={`skeleton-stack ${className}`.trim()} aria-hidden="true">
+      {Array.from({ length: lines }, (_, index) => (
+        <span key={index} className={`skeleton skeleton-line ${widths[index % widths.length]}`} />
+      ))}
+    </div>
+  );
+}
+
 export function LoadingBlock({ label = "در حال بارگذاری…" }: { label?: string }) {
   return (
     <div className="loading-block" role="status" aria-live="polite">
-      <span className="spinner" aria-hidden="true" />
-      <span>{label}</span>
+      <Skeleton lines={3} />
+      <span className="muted small">{label}</span>
     </div>
   );
 }

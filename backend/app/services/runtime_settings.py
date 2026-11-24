@@ -17,6 +17,7 @@ from app.domain.rules import (
     REELS_TARGET_ACADEMIC,
     REELS_TARGET_AI,
 )
+from app.models.catalog import Category
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,12 @@ DEFAULT_LIMITS: dict[str, int] = {
     "reels_target_academic": REELS_TARGET_ACADEMIC,
     "long_form_target_ai": LONG_FORM_TARGET_AI,
     "long_form_target_academic": LONG_FORM_TARGET_ACADEMIC,
+    # Defaults for user-created categories. AI and Academic keep their
+    # dedicated keys above; every other category uses these values.
+    "discovery_target_default": DISCOVERY_TARGET_AI,
+    "approval_target_default": APPROVAL_TARGET_AI,
+    "reels_target_default": REELS_TARGET_AI,
+    "long_form_target_default": LONG_FORM_TARGET_AI,
     "discovery_processes": 2,
     "content_processes": 2,
 }
@@ -46,6 +53,10 @@ LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
     "reels_target_academic": (1, 250),
     "long_form_target_ai": (1, 250),
     "long_form_target_academic": (1, 250),
+    "discovery_target_default": (1, 500),
+    "approval_target_default": (1, 250),
+    "reels_target_default": (1, 250),
+    "long_form_target_default": (1, 250),
     "discovery_processes": (1, 8),
     "content_processes": (1, 8),
 }
@@ -90,15 +101,58 @@ class RuntimeSettingsService:
 
     # -- typed helpers used by services -----------------------------------
 
-    def approval_targets(self) -> dict[str, int]:
+    def category_slugs(self) -> list[str]:
+        """Active category slugs in a stable, human-friendly order."""
+        try:
+            rows = (
+                self.db.query(Category.slug)
+                .filter(Category.is_active.is_(True))
+                .order_by(Category.created_at, Category.slug)
+                .all()
+            )
+            slugs = [row[0] for row in rows if row[0]]
+            if slugs:
+                return slugs
+        except Exception:
+            self.db.rollback()
+        return ["ai", "academic"]
+
+    def _category_targets(self, prefix: str, specific: dict[str, str]) -> dict[str, int]:
         limits = self.get_limits()
-        return {"ai": limits["approval_target_ai"], "academic": limits["approval_target_academic"]}
+        default = limits[f"{prefix}_default"]
+        targets: dict[str, int] = {}
+        for slug in self.category_slugs():
+            key = specific.get(slug)
+            targets[slug] = limits[key] if key and key in limits else default
+        return targets
+
+    def discovery_targets(self) -> dict[str, int]:
+        return self._category_targets(
+            "discovery_target",
+            {
+                "ai": "discovery_target_ai",
+                "academic": "discovery_target_academic",
+            },
+        )
+
+    def approval_targets(self) -> dict[str, int]:
+        return self._category_targets(
+            "approval_target",
+            {
+                "ai": "approval_target_ai",
+                "academic": "approval_target_academic",
+            },
+        )
 
     def selection_targets(self, selection_type: str) -> dict[str, int]:
-        limits = self.get_limits()
-        if selection_type == "reels":
-            return {"ai": limits["reels_target_ai"], "academic": limits["reels_target_academic"]}
-        return {"ai": limits["long_form_target_ai"], "academic": limits["long_form_target_academic"]}
+        prefix = "reels_target" if selection_type == "reels" else "long_form_target"
+        return self._category_targets(
+            prefix,
+            {
+                "ai": f"{prefix}_ai",
+                "academic": f"{prefix}_academic",
+            },
+        )
 
 
 __all__ = ["DEFAULT_LIMITS", "LIMIT_BOUNDS", "RuntimeSettingsService"]

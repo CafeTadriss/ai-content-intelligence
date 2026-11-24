@@ -48,13 +48,19 @@ def _add_topic(
         title=title,
         normalized_title=normalize_title(title),
         status=status,
-        scores={"trend": score, "relevance": score, "educational_value": score, "audience_interest": score, "course_relevance": score},
+        scores={
+            "trend": score,
+            "relevance": score,
+            "educational_value": score,
+            "audience_interest": score,
+            "course_relevance": score,
+        },
         overall_score=score,
         source_metadata={"provider": "fake"},
     )
     db.add(topic)
     db.flush()
-    for index, url in enumerate(urls or [f"https://example.com/{uuid.uuid4().hex}"]):
+    for url in urls or [f"https://example.com/{uuid.uuid4().hex}"]:
         db.add(TopicSource(topic_id=topic.id, url=url, title=title, snippet="", provider="fake", source_metadata={}))
     db.flush()
     return topic

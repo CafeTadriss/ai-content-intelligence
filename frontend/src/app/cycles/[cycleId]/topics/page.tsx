@@ -7,7 +7,7 @@ import { useState } from "react";
 import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { Badge, Card, EmptyState, ErrorState, LoadingBlock, PageHeader, SectionCard } from "@/components/ui";
 import { apiGet } from "@/lib/api";
-import { CATEGORY_LABELS, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import { faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { Page, Topic } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -31,8 +31,13 @@ export default function TopicsPage() {
   );
 
   const filtered = (topics.data?.items ?? []).filter((topic) => !category || topic.category_slug === category);
-  const aiCount = filtered.filter((topic) => topic.category_slug === "ai").length;
-  const academicCount = filtered.filter((topic) => topic.category_slug === "academic").length;
+  const categories = Array.from(
+    new Map((topics.data?.items ?? []).map((topic) => [topic.category_slug, topic.category_name])).entries(),
+  );
+  const categoryCounts = filtered.reduce<Record<string, number>>((counts, topic) => {
+    counts[topic.category_slug] = (counts[topic.category_slug] ?? 0) + 1;
+    return counts;
+  }, {});
 
   return (
     <>
@@ -52,8 +57,11 @@ export default function TopicsPage() {
             <span className="field-label">دسته</span>
             <select value={category} onChange={(event) => setCategory(event.target.value)}>
               <option value="">همه دسته‌ها</option>
-              <option value="ai">هوش مصنوعی</option>
-              <option value="academic">آکادمیک</option>
+              {categories.map(([slug, name]) => (
+                <option key={slug} value={slug}>
+                  {name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field">
@@ -88,8 +96,11 @@ export default function TopicsPage() {
 
       <div className="inline-stats">
         <span>{faNumber(filtered.length)} موضوع</span>
-        <span>هوش مصنوعی: {faNumber(aiCount)}</span>
-        <span>آکادمیک: {faNumber(academicCount)}</span>
+        {categories.map(([slug, name]) => (
+          <span key={slug}>
+            {name}: {faNumber(categoryCounts[slug] ?? 0)}
+          </span>
+        ))}
       </div>
 
       <SectionCard title="فهرست موضوعات" description="برای دیدن جزئیات و منابع، روی هر ردیف کلیک کنید.">
@@ -123,7 +134,7 @@ export default function TopicsPage() {
                     </td>
                     <td>
                       <Badge tone={topic.category_slug === "ai" ? "violet" : "green"}>
-                        {labelOf(CATEGORY_LABELS, topic.category_slug)}
+                        {topic.category_name}
                       </Badge>
                     </td>
                     <td>

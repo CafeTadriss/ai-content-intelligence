@@ -298,3 +298,95 @@ def test_image_provider_key_resolved_from_settings_env_file_value(db) -> None:  
     config = VisualService(db, settings=settings)._active_provider_config()
     provider = build_image_provider(config, settings)
     assert isinstance(provider, OpenAICompatibleImageProvider)
+
+
+def test_openrouter_image_provider_defaults_and_attribution(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """OpenRouter image configs fall back to the documented defaults and headers."""
+    from app.core.config import Settings
+    from app.models.intelligence import ImageProviderConfig
+    from app.providers.images.base import ImageGenerationRequest
+    from app.providers.images.factory import build_image_provider
+    from app.providers.images.openrouter import OpenRouterImageProvider
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+    settings = Settings(environment="test")
+    config = ImageProviderConfig(
+        name="openrouter",
+        provider_type="openrouter_images",
+        base_url="",
+        model_name="",
+        api_key_env_var="OPENROUTER_API_KEY",
+        extra_settings={"referrer": "https://cafetadris.example", "title": "CaféTadris"},
+        is_active=True,
+    )
+
+    provider = build_image_provider(config, settings)
+    assert isinstance(provider, OpenRouterImageProvider)
+    assert provider.base_url == "https://openrouter.ai/api/v1"
+    assert provider.model == "google/gemini-2.5-flash-image"
+
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"data": [{"b64_json": "aGVsbG8="}]}
+
+    def fake_post(*args, **kwargs):  # type: ignore[no-untyped-def]
+        captured["url"] = args[1]
+        captured["json"] = kwargs["json"]
+        captured["headers"] = kwargs["headers"]
+        return FakeResponse()
+
+    monkeypatch.setattr("httpx.Client.post", fake_post)
+    result = provider.generate(
+        ImageGenerationRequest(prompt="یک تصویر آموزشی", aspect_ratio="16:9")
+    )
+
+    assert result.image_bytes == b"hello"
+    assert result.requested_size == "1792x1024"
+    assert captured["url"] == "https://openrouter.ai/api/v1/images"
+    assert captured["headers"]["Authorization"] == "Bearer test-openrouter-key"
+    assert captured["headers"]["HTTP-Referer"] == "https://cafetadris.example"
+    assert captured["headers"]["X-Title"] == "CaféTadris"
+    assert captured["json"]["model"] == "google/gemini-2.5-flash-image"
+    assert captured["json"]["aspect_ratio"] == "16:9"
+
+
+def test_unsupported_image_provider_type_is_rejected() -> None:
+    from app.core.config import Settings
+    from app.models.intelligence import ImageProviderConfig
+    from app.providers.images.factory import build_image_provider
+
+    config = ImageProviderConfig(
+        name="unknown",
+        provider_type="not-a-provider",
+        base_url="https://example.com",
+        model_name="x",
+        api_key_env_var="X",
+        is_active=True,
+    )
+    with pytest.raises(BusinessRuleError):
+        build_image_provider(config, Settings(environment="test"))
+
+
+def test_env_fallback_can_select_openrouter_images(db) -> None:  # type: ignore[no-untyped-def]
+    """IMAGE_PROVIDER_TYPE lets the no-DB fallback use the OpenRouter adapter."""
+    from app.core.config import Settings
+
+    settings = Settings(
+        environment="test",
+        image_provider_type="openrouter_images",
+        image_provider_base_url="https://openrouter.ai/api/v1",
+        image_api_key="env-file-key",
+        image_model_name="recraft/recraft-v4.1-flash-v2:free",
+    )
+    config = VisualService(db, settings=settings)._active_provider_config()
+
+    assert config.provider_type == "openrouter_images"
+    assert config.base_url == "https://openrouter.ai/api/v1"
+    assert config.model_name == "recraft/recraft-v4.1-flash-v2:free"

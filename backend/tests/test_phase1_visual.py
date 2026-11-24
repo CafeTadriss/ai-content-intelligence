@@ -7,13 +7,10 @@ never leave the environment.
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from sqlalchemy import select
 
-from app.models.intelligence import ImageAsset, ImageProviderConfig, VisualBrief
-from app.seed import seed_all
+from app.models.intelligence import ImageProviderConfig
 
 
 @pytest.fixture()
@@ -132,6 +129,7 @@ def test_provider_config_api_never_returns_a_key(client, item, mock_provider_con
             "base_url",
             "model_name",
             "api_key_env_var",
+            "extra_settings",
             "is_active",
             "created_at",
         }
@@ -228,3 +226,38 @@ def test_editing_approved_prompt_revokes_approval(client, item, mock_provider_co
     body = edited.json()
     assert body["status"] in {"draft", "prompt_ready"}
     assert body["approved_prompt"] is None
+
+
+def test_openrouter_provider_can_be_configured_without_storing_secrets(client) -> None:
+    response = client.post(
+        "/api/v1/settings/image-providers",
+        json={
+            "name": "openrouter",
+            "provider_type": "openrouter_images",
+            "base_url": "",
+            "model_name": "",
+            "api_key_env_var": "OPENROUTER_API_KEY",
+            "extra_settings": {
+                "referrer": "https://cafetadris.example",
+                "title": "CaféTadris",
+                "api_key": "must-not-be-stored",
+            },
+            "is_active": False,
+        },
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["provider_type"] == "openrouter_images"
+    assert payload["base_url"] == "https://openrouter.ai/api/v1"
+    assert payload["model_name"] == "google/gemini-2.5-flash-image"
+    assert payload["extra_settings"] == {
+        "referrer": "https://cafetadris.example",
+        "title": "CaféTadris",
+    }
+
+    updated = client.put(
+        f"/api/v1/settings/image-providers/{payload['id']}",
+        json={"extra_settings": {"title": "New title", "token": "nope"}},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["extra_settings"] == {"title": "New title"}

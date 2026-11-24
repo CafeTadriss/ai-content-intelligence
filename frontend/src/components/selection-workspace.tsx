@@ -53,17 +53,31 @@ export function SelectionWorkspace({
     return map;
   }, [topics.data]);
 
-  const aiTopics = (topics.data?.items ?? []).filter((topic) => topic.category_slug === "ai");
-  const academicTopics = (topics.data?.items ?? []).filter((topic) => topic.category_slug === "academic");
-  const selectedAi = [...selected].filter((id) => topicById.get(id)?.category_slug === "ai").length;
-  const selectedAcademic = [...selected].filter((id) => topicById.get(id)?.category_slug === "academic").length;
-  // Targets come from the runtime limits so a cycle created with smaller
-  // counts can be selected, submitted and advanced without 7/7 gates.
-  const requiredAi = selection.data?.required.ai ?? 0;
-  const requiredAcademic = selection.data?.required.academic ?? 0;
-  const requiredTotal = requiredAi + requiredAcademic;
-  const isComplete =
-    requiredTotal > 0 && selectedAi === requiredAi && selectedAcademic === requiredAcademic;
+  const categoryNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const topic of topics.data?.items ?? []) {
+      if (!map.has(topic.category_slug)) map.set(topic.category_slug, topic.category_name);
+    }
+    return map;
+  }, [topics.data]);
+
+  const required = selection.data?.required ?? {};
+  const requiredSlugs = Object.keys(required);
+  const requiredTotal = Object.values(required).reduce((sum, value) => sum + value, 0);
+  const selectedCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const id of selected) {
+      const slug = topicById.get(id)?.category_slug;
+      if (slug) counts[slug] = (counts[slug] ?? 0) + 1;
+    }
+    return counts;
+  }, [selected, topicById]);
+  const visibleSlugs = Array.from(
+    new Set([...requiredSlugs, ...(topics.data?.items ?? []).map((topic) => topic.category_slug)]),
+  );
+  // Targets are editorial goals, not hard gates: any non-empty batch can be
+  // submitted and the backend returns warnings for target mismatches.
+  const isComplete = selected.size > 0;
   const locked = Boolean(selection.data?.submitted);
 
   function toggle(topic: Topic) {
@@ -75,8 +89,8 @@ export function SelectionWorkspace({
       if (next.has(topic.id)) next.delete(topic.id);
       else {
         const categoryCount = [...next].filter((id) => topicById.get(id)?.category_slug === topic.category_slug).length;
-        const categoryLimit = topic.category_slug === "academic" ? requiredAcademic : requiredAi;
-        if (categoryCount >= categoryLimit) return current;
+        const categoryLimit = required[topic.category_slug] ?? 0;
+        if (categoryLimit > 0 && categoryCount >= categoryLimit) return current;
         next.add(topic.id);
       }
       return next;
@@ -156,7 +170,10 @@ export function SelectionWorkspace({
       {validation ? (
         <InlineAlert tone={validation.valid ? "success" : "warning"} title={validation.valid ? "انتخاب معتبر است" : "انتخاب معتبر نیست"}>
           <p>
-            انتخاب‌شده: {faNumber(validation.selected.ai ?? 0)} هوش مصنوعی + {faNumber(validation.selected.academic ?? 0)} آکادمیک
+            انتخاب‌شده:{" "}
+            {Object.entries(validation.selected)
+              .map(([slug, count]) => `${categoryNames.get(slug) ?? slug} ${faNumber(count)}`)
+              .join(" · ") || "—"}
           </p>
           {validation.errors.length > 0 ? <ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul> : null}
           {validation.warnings.length > 0 ? <ul>{validation.warnings.map((item) => <li key={item}>{item}</li>)}</ul> : null}
@@ -165,14 +182,17 @@ export function SelectionWorkspace({
 
       <div className="approval-bar">
         <div className="approval-counts">
-          <div className={selectedAi === requiredAi && requiredAi > 0 ? "approval-count is-done" : "approval-count"}>
-            <span>هوش مصنوعی</span>
-            <strong>{faNumber(selectedAi)} / {faNumber(requiredAi)}</strong>
-          </div>
-          <div className={selectedAcademic === requiredAcademic && requiredAcademic > 0 ? "approval-count is-done" : "approval-count"}>
-            <span>آکادمیک</span>
-            <strong>{faNumber(selectedAcademic)} / {faNumber(requiredAcademic)}</strong>
-          </div>
+          {requiredSlugs.map((slug) => {
+            const done = (selectedCounts[slug] ?? 0) >= (required[slug] ?? 0) && (required[slug] ?? 0) > 0;
+            return (
+              <div className={done ? "approval-count is-done" : "approval-count"} key={slug}>
+                <span>{categoryNames.get(slug) ?? slug}</span>
+                <strong>
+                  {faNumber(selectedCounts[slug] ?? 0)} / {faNumber(required[slug] ?? 0)}
+                </strong>
+              </div>
+            );
+          })}
           <div className="approval-count">
             <span>مجموع</span>
             <strong>{faNumber(selected.size)} / {faNumber(requiredTotal)}</strong>
@@ -189,7 +209,7 @@ export function SelectionWorkspace({
             اعتبارسنجی
           </button>
           <button type="button" className="button" onClick={submitSelection} disabled={busy || locked || !isComplete}>
-            ثبت نهایی {faNumber(requiredAi)}/{faNumber(requiredAcademic)}
+            ثبت نهایی
           </button>
         </div>
       </div>
@@ -207,8 +227,18 @@ export function SelectionWorkspace({
 
       {topics.data && topics.data.items.length > 0 ? (
         <div className="approval-columns">
-          <SelectionColumn title="هوش مصنوعی" topics={aiTopics} selected={selected} onToggle={toggle} disabled={locked} tone="violet" required={requiredAi} />
-          <SelectionColumn title="آکادمیک" topics={academicTopics} selected={selected} onToggle={toggle} disabled={locked} tone="green" required={requiredAcademic} />
+          {visibleSlugs.map((slug, index) => (
+            <SelectionColumn
+              key={slug}
+              title={categoryNames.get(slug) ?? slug}
+              topics={(topics.data?.items ?? []).filter((topic) => topic.category_slug === slug)}
+              selected={selected}
+              onToggle={toggle}
+              disabled={locked}
+              tone={index % 2 === 0 ? "violet" : "green"}
+              required={required[slug] ?? 0}
+            />
+          ))}
         </div>
       ) : null}
 

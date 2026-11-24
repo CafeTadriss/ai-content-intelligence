@@ -41,6 +41,7 @@ class CategoryService:
             name=payload.name.strip(),
             slug=payload.slug.strip(),
             description=payload.description,
+            content_profile=payload.content_profile,
             is_active=payload.is_active,
         )
         self.repo.add(category)
@@ -56,6 +57,8 @@ class CategoryService:
             category.name = payload.name.strip()
         if payload.description is not None:
             category.description = payload.description
+        if payload.content_profile is not None:
+            category.content_profile = payload.content_profile
         if payload.is_active is not None:
             category.is_active = payload.is_active
         self.db.commit()

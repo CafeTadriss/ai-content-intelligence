@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.models.enums import UserRole
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, _headers, _login
+from tests.conftest import ADMIN_PASSWORD, ADMIN_USERNAME, _headers, _login
 
 
 def _make_keyword(client: TestClient, token: str, category_id: UUID, keyword: str) -> dict:
@@ -450,55 +450,65 @@ def test_every_v1_route_requires_a_token_when_auth_enabled(rbac_client) -> None:
         assert response.json()["error"]["code"] == "unauthenticated"
 
     # The login endpoint must stay public (it is how tokens are obtained).
-    login = client.post("/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    login = client.post("/api/v1/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD})
     assert login.status_code == 200
 
 
-def test_change_password_flow(rbac_client) -> None:
+def test_credentials_are_admin_managed_only(rbac_client) -> None:
+    """Self-service password change was removed by product decision.
+
+    The super admin creates/resets every credential; a content manager cannot
+    change their own password through the API.
+    """
+
     from app.db.session import SessionLocal
     from app.services.auth import AuthService
 
-    client, _tokens, _ = rbac_client
+    client, tokens, _ = rbac_client
     with SessionLocal() as session:
         temp = AuthService(session).register(
+            username="temp.editor",
             email="temp@example.com",
             password="temp-password-123",
             role=UserRole.EDITOR.value,
-            must_change_password=True,
         )
         temp_id = temp.id
 
-    token = _login(client, "temp@example.com", "temp-password-123")
+    token = _login(client, "temp.editor", "temp-password-123")
     assert token
 
-    me_response = client.get("/api/v1/auth/me", headers=_headers(token))
-    assert me_response.json()["must_change_password"] is True
-
-    # Forced-change accounts cannot touch the rest of the API yet.
-    blocked = client.get("/api/v1/cycles", headers=_headers(token))
-    assert blocked.status_code == 403
-    assert blocked.json()["error"]["details"]["reason"] == "password_change_required"
-
-    wrong = client.post(
-        "/api/v1/auth/change-password",
-        json={"current_password": "wrong-password", "new_password": "brand-new-password-123"},
-        headers=_headers(token),
-    )
-    assert wrong.status_code == 401
-
-    changed = client.post(
+    # The self-service endpoint no longer exists.
+    removed = client.post(
         "/api/v1/auth/change-password",
         json={"current_password": "temp-password-123", "new_password": "brand-new-password-123"},
         headers=_headers(token),
     )
-    assert changed.status_code == 200
-    assert changed.json()["must_change_password"] is False
+    assert removed.status_code == 404
 
-    old_login = client.post("/api/v1/auth/login", json={"email": "temp@example.com", "password": "temp-password-123"})
+    # The editor cannot reset anyone's credential either.
+    forbidden = client.patch(
+        f"/api/v1/auth/users/{temp_id}",
+        json={"new_password": "brand-new-password-123"},
+        headers=_headers(token),
+    )
+    assert forbidden.status_code == 403
+
+    # The super admin resets it; the old password stops working immediately.
+    reset = client.patch(
+        f"/api/v1/auth/users/{temp_id}",
+        json={"new_password": "brand-new-password-123"},
+        headers=_headers(tokens["admin"]),
+    )
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["must_change_password"] is False
+
+    old_login = client.post(
+        "/api/v1/auth/login", json={"username": "temp.editor", "password": "temp-password-123"}
+    )
     assert old_login.status_code == 401
 
     new_login = client.post(
-        "/api/v1/auth/login", json={"email": "temp@example.com", "password": "brand-new-password-123"}
+        "/api/v1/auth/login", json={"username": "temp.editor", "password": "brand-new-password-123"}
     )
     assert new_login.status_code == 200
     assert temp_id
@@ -507,11 +517,12 @@ def test_change_password_flow(rbac_client) -> None:
     assert allowed.status_code == 200
 
 
-def test_admin_created_users_are_forced_to_change_password(rbac_client) -> None:
+def test_admin_created_users_can_log_in_immediately(rbac_client) -> None:
     client, tokens, category_ids = rbac_client
     created = client.post(
         "/api/v1/auth/users",
         json={
+            "username": "new.editor",
             "email": "new.editor@example.com",
             "password": "new-editor-password-123",
             "role": "editor",
@@ -522,12 +533,21 @@ def test_admin_created_users_are_forced_to_change_password(rbac_client) -> None:
     )
     assert created.status_code == 201, created.text
     body = created.json()
-    assert body["must_change_password"] is True
+    assert body["username"] == "new.editor"
+    assert body["must_change_password"] is False
     assert body["category_ids"] == [str(category_ids["ai"])]
+
+    # The new account signs in with the username/password the admin chose.
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "new.editor", "password": "new-editor-password-123"}
+    )
+    assert login.status_code == 200
+    assert login.json()["username"] == "new.editor"
 
     unknown = client.post(
         "/api/v1/auth/users",
         json={
+            "username": "bad.category",
             "email": "bad.category@example.com",
             "password": "bad-category-password-123",
             "role": "editor",
@@ -547,9 +567,13 @@ def test_login_rate_limiting_blocks_after_repeated_failures(rbac_client) -> None
     AuthService._blocked_logins.clear()
     try:
         for _ in range(5):
-            failed = client.post("/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": "totally-wrong"})
+            failed = client.post(
+                "/api/v1/auth/login", json={"username": ADMIN_USERNAME, "password": "totally-wrong"}
+            )
             assert failed.status_code == 401
-        blocked = client.post("/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+        blocked = client.post(
+            "/api/v1/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
+        )
         assert blocked.status_code == 422
         assert "Too many failed login attempts" in blocked.json()["error"]["message"]
     finally:
@@ -573,18 +597,15 @@ def test_seed_initial_users_is_env_driven_and_idempotent(db, seeded, monkeypatch
     with SessionLocal() as session:
         first = seed_initial_users(session)
         assert first["seed_initial_users"] == "ok"
-        assert sorted(first["created"]) == ["ac-boss@example.com", "ai-boss@example.com", "boss@example.com"]
+        assert sorted(first["created"]) == ["ac-boss", "ai-boss", "boss"]
         second = seed_initial_users(session)
         assert second["created"] == []
-        assert sorted(second["skipped_existing"]) == [
-            "ac-boss@example.com",
-            "ai-boss@example.com",
-            "boss@example.com",
-        ]
+        assert sorted(second["skipped_existing"]) == ["ac-boss", "ai-boss", "boss"]
         users = session.scalars(select(User).where(User.email.in_(["boss@example.com", "ai-boss@example.com"]))).all()
-        assert all(user.must_change_password for user in users)
+        assert not any(user.must_change_password for user in users)
         ai_boss = next(user for user in users if user.email == "ai-boss@example.com")
         assert ai_boss.role == UserRole.EDITOR.value
+        assert ai_boss.username == "ai-boss"
         assert len(ai_boss.category_ids) == 1
 
 
@@ -781,7 +802,12 @@ def test_course_mutations_require_editor(rbac_client) -> None:
 
     viewer = client.post(
         "/api/v1/auth/users",
-        json={"email": "course.viewer@example.com", "password": "viewer-password-123", "role": "viewer"},
+        json={
+            "username": "course.viewer",
+            "email": "course.viewer@example.com",
+            "password": "viewer-password-123",
+            "role": "viewer",
+        },
         headers=_headers(tokens["admin"]),
     )
     assert viewer.status_code == 201

@@ -40,7 +40,7 @@ _DECISION_TO_TOPIC_STATUS = {
 class ApprovalValidation:
     valid: bool
     approved: dict[str, int]
-    required: dict[str, int] = field(default_factory=lambda: dict(REQUIRED_APPROVALS))
+    required: dict[str, int] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 

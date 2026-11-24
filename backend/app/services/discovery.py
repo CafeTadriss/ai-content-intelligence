@@ -48,9 +48,6 @@ from app.services.topic_processing import (
 
 logger = logging.getLogger(__name__)
 
-CATEGORY_ORDER = ("ai", "academic")
-
-
 @dataclass(frozen=True)
 class QueryTerm:
     """A keyword ready to be sent to the search provider.
@@ -164,23 +161,21 @@ class DiscoveryService:
         self.db.commit()
 
         result = DiscoveryResult(cycle_id=cycle.id, status=DiscoveryCycleStatus.RUNNING.value)
-        category_by_slug = {category.slug: category for category in self.categories.list(active_only=True)}
-        target_by_slug = {
-            "ai": cycle.target_ai_count,
-            "academic": cycle.target_academic_count,
-        }
+        active_categories = self.categories.list(active_only=True)
+        category_by_slug = {category.slug: category for category in active_categories}
+        target_by_slug = self._cycle_targets(cycle, active_categories)
         active_keywords = self.keywords.list_active(target_source="duckduckgo")
         keywords_by_category: dict[uuid.UUID, list[Keyword]] = defaultdict(list)
         for keyword in active_keywords:
             keywords_by_category[keyword.category_id].append(keyword)
 
         try:
-            for category_slug in CATEGORY_ORDER:
+            for category_slug, target in target_by_slug.items():
                 ensure_not_cancelled(self.db, workflow.id)
                 stats = self._discover_category(
                     cycle=cycle,
                     category=category_by_slug.get(category_slug),
-                    target=target_by_slug[category_slug],
+                    target=target,
                     keywords=keywords_by_category,
                     result=result,
                     workflow=workflow,
@@ -413,6 +408,29 @@ class DiscoveryService:
         )
         return stats
 
+    def _cycle_targets(
+        self, cycle: DiscoveryCycle, active_categories: list[Category] | None = None
+    ) -> dict[str, int]:
+        """Per-category targets for a cycle, falling back to current limits."""
+        categories = active_categories or self.categories.list(active_only=True)
+        configured = dict(cycle.category_targets or {})
+        targets: dict[str, int] = {}
+        if configured:
+            # The cycle snapshot is authoritative: categories added later do
+            # not silently expand a cycle that is already in progress.
+            for category in categories:
+                target = configured.get(category.slug)
+                if target and target > 0:
+                    targets[category.slug] = int(target)
+        # Legacy cycles created before category_targets existed keep using the
+        # two original target columns.
+        if not targets:
+            targets = {
+                "ai": cycle.target_ai_count,
+                "academic": cycle.target_academic_count,
+            }
+        return targets
+
     def _build_query_terms(self, category_slug: str, keywords: list[Keyword]) -> list[QueryTerm]:
         """Merge configured keywords with runtime Persian variants.
 
@@ -602,6 +620,7 @@ class DiscoveryService:
                 description=topic.description or "",
                 keyword=keyword,
                 category_slug=topic.category.slug if topic.category else "",
+                content_profile=topic.category.content_profile if topic.category else "",
                 sources=list(topic.sources),
                 courses=courses_by_category.get(topic.category_id, []),
                 reference_date=datetime.now(UTC),
@@ -623,18 +642,19 @@ class DiscoveryService:
         if cycle is None:
             raise ValueError("Discovery cycle not found")
         counts = self.cycles.count_topics_by_category(cycle_id)
+        active_categories = self.categories.list(active_only=True)
+        targets = self._cycle_targets(cycle, active_categories)
         categories = []
-        for slug, target in (
-            ("ai", cycle.target_ai_count),
-            ("academic", cycle.target_academic_count),
-        ):
-            category = self.categories.get_by_slug(slug)
-            discovered = counts.get(category.id, 0) if category else 0
+        for category in active_categories:
+            target = targets.get(category.slug, 0)
+            if target <= 0:
+                continue
+            discovered = counts.get(category.id, 0)
             categories.append(
                 {
-                    "slug": slug,
-                    "name": category.name if category else slug,
-                    "category_id": category.id if category else None,
+                    "slug": category.slug,
+                    "name": category.name,
+                    "category_id": category.id,
                     "target": target,
                     "discovered": discovered,
                     "shortage": max(0, target - discovered),

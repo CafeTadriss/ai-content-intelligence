@@ -352,7 +352,8 @@ class ContentGenerationService:
         category = task.topic.category
         category_slug = category.slug if category else ""
         category_name = category.name if category else category_slug
-        prompt_name = self._prompt_name(task.channel, category_slug)
+        content_profile = category.content_profile if category else None
+        prompt_name = self._prompt_name(task.channel, category_slug, content_profile)
 
         package = self.content.get_package_for_topic(task.topic.id)
         if package is None:
@@ -421,6 +422,7 @@ class ContentGenerationService:
         writer = build_writer(
             channel=task.channel,
             category_slug=category_slug,
+            content_profile=content_profile,
             llm_provider=self.llm_provider,
             settings=self.settings,
         )
@@ -552,9 +554,12 @@ class ContentGenerationService:
     # -------------------------------------------------------------- helpers
 
     @staticmethod
-    def _prompt_name(channel: ContentChannel, category_slug: str) -> str:
+    def _prompt_name(
+        channel: ContentChannel, category_slug: str, content_profile: str | None = None
+    ) -> str:
         if channel == ContentChannel.TELEGRAM:
-            return "telegram_ai" if category_slug == "ai" else "telegram_academic"
+            profile = content_profile if content_profile in {"ai", "academic"} else category_slug
+            return "telegram_ai" if profile == "ai" else "telegram_academic"
         return {
             ContentChannel.INSTAGRAM_REELS: "reels",
             ContentChannel.BLOG: "blog",

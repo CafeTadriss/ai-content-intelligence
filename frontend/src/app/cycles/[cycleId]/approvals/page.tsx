@@ -53,15 +53,31 @@ export default function ApprovalsPage() {
     return (topics.data?.items ?? []).filter((topic) => !query || topic.title.toLowerCase().includes(query));
   }, [topics.data, search]);
 
-  const aiTopics = visibleTopics.filter((topic) => topic.category_slug === "ai");
-  const academicTopics = visibleTopics.filter((topic) => topic.category_slug === "academic");
+  const categoryNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const topic of topics.data?.items ?? []) {
+      if (!map.has(topic.category_slug)) map.set(topic.category_slug, topic.category_name);
+    }
+    return map;
+  }, [topics.data]);
 
-  const selectedAi = [...selected].filter((id) => topicById.get(id)?.category_slug === "ai").length;
-  const selectedAcademic = [...selected].filter((id) => topicById.get(id)?.category_slug === "academic").length;
-  const requiredAi = status.data?.required.ai ?? 0;
-  const requiredAcademic = status.data?.required.academic ?? 0;
-  const requiredTotal = requiredAi + requiredAcademic;
-  const isValid = requiredTotal > 0 && selectedAi === requiredAi && selectedAcademic === requiredAcademic;
+  const required = status.data?.required ?? {};
+  const requiredSlugs = Object.keys(required);
+  const requiredTotal = Object.values(required).reduce((sum, value) => sum + value, 0);
+  const selectedCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const id of selected) {
+      const slug = topicById.get(id)?.category_slug;
+      if (slug) counts[slug] = (counts[slug] ?? 0) + 1;
+    }
+    return counts;
+  }, [selected, topicById]);
+  const visibleSlugs = Array.from(
+    new Set([...requiredSlugs, ...visibleTopics.map((topic) => topic.category_slug)]),
+  );
+  // Targets are editorial goals, not hard gates: the backend accepts any
+  // non-empty batch. The UI only requires at least one approved topic.
+  const isValid = selected.size > 0;
 
   function toggle(topic: Topic) {
     setValidation(null);
@@ -138,8 +154,10 @@ export default function ApprovalsPage() {
         title="تأیید موضوعات"
         subtitle={
           requiredTotal > 0
-            ? `دقیقاً ${faNumber(requiredAi)} موضوع هوش مصنوعی و ${faNumber(requiredAcademic)} موضوع آکادمیک را تأیید کنید؛ بقیه از چرخه خارج می‌شوند.`
-            : "تعداد هدف تأیید از تنظیمات نویسنده خوانده می‌شود."
+            ? `هدف تأیید هر دسته: ${requiredSlugs
+                .map((slug) => `${categoryNames.get(slug) ?? slug} ${faNumber(required[slug] ?? 0)}`)
+                .join(" · ")}. اهداف راهنمای تحریریه‌اند؛ حداقل یک موضوع برای ثبت لازم است.`
+            : "تعداد هدف تأیید از تنظیمات خوانده می‌شود."
         }
         actions={
           <Link className="button button-ghost" href={`/cycles/${cycleId}/topics`}>
@@ -153,14 +171,17 @@ export default function ApprovalsPage() {
 
       <div className="approval-bar">
         <div className="approval-counts">
-          <div className={selectedAi === requiredAi && requiredAi > 0 ? "approval-count is-done" : "approval-count"}>
-            <span>هوش مصنوعی</span>
-            <strong>{faNumber(selectedAi)} / {faNumber(requiredAi)}</strong>
-          </div>
-          <div className={selectedAcademic === requiredAcademic && requiredAcademic > 0 ? "approval-count is-done" : "approval-count"}>
-            <span>آکادمیک</span>
-            <strong>{faNumber(selectedAcademic)} / {faNumber(requiredAcademic)}</strong>
-          </div>
+          {requiredSlugs.map((slug) => {
+            const done = (selectedCounts[slug] ?? 0) >= (required[slug] ?? 0) && (required[slug] ?? 0) > 0;
+            return (
+              <div className={done ? "approval-count is-done" : "approval-count"} key={slug}>
+                <span>{categoryNames.get(slug) ?? slug}</span>
+                <strong>
+                  {faNumber(selectedCounts[slug] ?? 0)} / {faNumber(required[slug] ?? 0)}
+                </strong>
+              </div>
+            );
+          })}
           <div className="approval-count">
             <span>مجموع</span>
             <strong>{faNumber(selected.size)} / {faNumber(requiredTotal)}</strong>
@@ -181,7 +202,12 @@ export default function ApprovalsPage() {
 
       {validation ? (
         <InlineAlert tone={validation.valid ? "success" : "warning"} title={validation.valid ? "توزیع معتبر است" : "توزیع معتبر نیست"}>
-          <p>تأییدشده: {faNumber(validation.approved.ai ?? 0)} هوش مصنوعی + {faNumber(validation.approved.academic ?? 0)} آکادمیک</p>
+          <p>
+            تأییدشده:{" "}
+            {Object.entries(validation.approved)
+              .map(([slug, count]) => `${categoryNames.get(slug) ?? slug} ${faNumber(count)}`)
+              .join(" · ") || "—"}
+          </p>
           {validation.errors.length > 0 ? (
             <ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul>
           ) : null}
@@ -217,24 +243,21 @@ export default function ApprovalsPage() {
 
       {topics.data && topics.data.items.length > 0 ? (
         <div className="approval-columns">
-          <ApprovalColumn
-            title="هوش مصنوعی"
-            description={`${faNumber(requiredAi)} موضوع نهایی`}
-            topics={aiTopics}
-            selected={selected}
-            onToggle={toggle}
-            tone="violet"
-            required={requiredAi}
-          />
-          <ApprovalColumn
-            title="آکادمیک"
-            description={`${faNumber(requiredAcademic)} موضوع نهایی`}
-            topics={academicTopics}
-            selected={selected}
-            onToggle={toggle}
-            tone="green"
-            required={requiredAcademic}
-          />
+          {visibleSlugs.map((slug, index) => {
+            const slugTopics = visibleTopics.filter((topic) => topic.category_slug === slug);
+            return (
+              <ApprovalColumn
+                key={slug}
+                title={categoryNames.get(slug) ?? slug}
+                description={`${faNumber(required[slug] ?? 0)} موضوع هدف`}
+                topics={slugTopics}
+                selected={selected}
+                onToggle={toggle}
+                tone={index % 2 === 0 ? "violet" : "green"}
+                required={required[slug] ?? 0}
+              />
+            );
+          })}
         </div>
       ) : null}
     </>

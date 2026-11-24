@@ -24,6 +24,14 @@ PROMPT_NAMES = {
 }
 
 
+def _resolve_profile(category_slug: str, content_profile: str | None) -> str:
+    if content_profile in {"ai", "academic"}:
+        return content_profile
+    if category_slug in {"ai", "academic"}:
+        return category_slug
+    raise ValueError(f"Unsupported Telegram category profile: {category_slug}")
+
+
 def build_writer(
     *,
     channel: ContentChannel,
@@ -31,17 +39,17 @@ def build_writer(
     llm_provider: LLMProvider,
     settings: Settings,
     max_attempts: int | None = None,
+    content_profile: str | None = None,
 ) -> BaseContentWriter:
     llm = StructuredLLMClient(
         llm_provider,
         max_attempts=max_attempts or settings.writer_max_attempts,
     )
     if channel == ContentChannel.TELEGRAM:
-        if category_slug == "ai":
+        profile = _resolve_profile(category_slug, content_profile)
+        if profile == "ai":
             return TelegramAIWriter(llm, settings)
-        if category_slug == "academic":
-            return TelegramAcademicWriter(llm, settings)
-        raise ValueError(f"Unsupported Telegram category: {category_slug}")
+        return TelegramAcademicWriter(llm, settings)
     if channel == ContentChannel.INSTAGRAM_REELS:
         return ReelsWriter(llm, settings)
     if channel == ContentChannel.BLOG:
@@ -51,12 +59,11 @@ def build_writer(
     raise ValueError(f"Unsupported channel: {channel}")
 
 
-def writer_prompt_name(channel: ContentChannel, category_slug: str) -> str:
+def writer_prompt_name(
+    channel: ContentChannel, category_slug: str, content_profile: str | None = None
+) -> str:
     if channel == ContentChannel.TELEGRAM:
-        if category_slug == "ai":
-            return "telegram_ai"
-        if category_slug == "academic":
-            return "telegram_academic"
+        return "telegram_ai" if _resolve_profile(category_slug, content_profile) == "ai" else "telegram_academic"
     if channel == ContentChannel.INSTAGRAM_REELS:
         return "reels"
     if channel == ContentChannel.BLOG:

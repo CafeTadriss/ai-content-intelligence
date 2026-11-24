@@ -199,7 +199,7 @@ class QualityControlService:
         checks.append(self._check_research_fidelity(item, brief, text))
         checks.append(self._check_duplicates(item))
         checks.append(self._check_exaggeration(text))
-        if topic and topic.category and topic.category.slug == "academic":
+        if topic and topic.category and topic.category.content_profile == "academic":
             checks.append(self._check_academic_safety(text))
 
         failures = [check for check in checks if check.status == QualityStatus.FAILED.value]
@@ -220,12 +220,15 @@ class QualityControlService:
     def _check_category(item: ContentItem, topic: Topic | None) -> CheckResult:
         if topic is None or topic.category is None:
             return CheckResult("category", "Correct category", QualityStatus.FAILED.value, "Topic category is missing.")
-        if item.channel == ContentChannel.TELEGRAM.value and topic.category.slug not in {"ai", "academic"}:
+        if (
+            item.channel == ContentChannel.TELEGRAM.value
+            and topic.category.content_profile not in {"ai", "academic"}
+        ):
             return CheckResult(
                 "category",
                 "Correct category",
                 QualityStatus.FAILED.value,
-                "Telegram content must belong to the AI or Academic category.",
+                "Telegram content must use the AI or Academic editorial profile.",
             )
         return CheckResult("category", "Correct category", QualityStatus.PASSED.value)
 
@@ -251,10 +254,10 @@ class QualityControlService:
     @staticmethod
     def _check_tone(item: ContentItem, topic: Topic | None) -> CheckResult:
         text = f"{item.title or ''}\n{item.body}"
-        slug = topic.category.slug if topic and topic.category else ""
-        if item.channel == ContentChannel.TELEGRAM.value and slug == "ai":
+        profile = topic.category.content_profile if topic and topic.category else ""
+        if item.channel == ContentChannel.TELEGRAM.value and profile == "ai":
             markers = ("تو", "کن", "کنید")
-        elif item.channel == ContentChannel.TELEGRAM.value and slug == "academic":
+        elif item.channel == ContentChannel.TELEGRAM.value and profile == "academic":
             markers = ("ما", "کنیم", "بیایید")
         elif item.channel == ContentChannel.INSTAGRAM_REELS.value:
             markers = ("تو", "کن", "کنیم", "کنید")
@@ -299,7 +302,7 @@ class QualityControlService:
         structured = item.structured_output or {}
         missing: list[str] = []
         if item.channel == ContentChannel.TELEGRAM.value:
-            if item.topic and item.topic.category and item.topic.category.slug == "academic":
+            if item.topic and item.topic.category and item.topic.category.content_profile == "academic":
                 if "چراغ مطالعه" not in body:
                     missing.append("series name")
                 if "🌱" not in body:
@@ -372,7 +375,7 @@ class QualityControlService:
             item.channel == ContentChannel.TELEGRAM.value
             and item.topic is not None
             and item.topic.category is not None
-            and item.topic.category.slug == "academic"
+            and item.topic.category.content_profile == "academic"
         )
         if (
             brief.sources

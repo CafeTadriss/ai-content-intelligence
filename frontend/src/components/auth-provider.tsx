@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from "react";
 
 import { Sidebar } from "@/components/sidebar";
-import { Field, InlineAlert, LoadingBlock } from "@/components/ui";
+import { useShell } from "@/components/shell-provider";
+import { InlineAlert, LoadingBlock } from "@/components/ui";
 import { ApiError, apiGet, apiPost, errorMessage } from "@/lib/api";
 
 // Routes that need no session: the login page and the public blog
@@ -30,10 +31,10 @@ interface AuthContextValue {
   authEnabled: boolean;
   loading: boolean;
   sessionError: string | null;
-  login: (email: string, password: string) => Promise<AuthUser>;
+  login: (username: string, password: string) => Promise<AuthUser>;
   logout: () => void;
   refresh: () => Promise<void>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  can: (permission: string) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -84,17 +85,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void loadSession();
   }, [loadSession]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await apiPost<LoginResponse>("/auth/login", { email, password });
+  const login = useCallback(async (username: string, password: string) => {
+    const result = await apiPost<LoginResponse>("/auth/login", { username, password });
     setStoredToken(result.access_token);
     const nextUser: AuthUser = {
       user_id: result.user_id,
+      username: result.username,
       email: result.email,
       role: result.role,
       full_name: result.full_name,
       must_change_password: result.must_change_password,
       category_ids: result.category_ids ?? [],
-      is_admin: result.role === "admin",
+      is_admin: result.is_admin ?? result.role === "admin",
+      permissions: result.permissions ?? [],
     };
     setAuthEnabled(true);
     setUser(nextUser);
@@ -107,17 +110,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     router.push("/login");
   }, [router]);
 
-  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
-    await apiPost("/auth/change-password", {
-      current_password: currentPassword,
-      new_password: newPassword,
-    });
-    setUser((previous) => (previous ? { ...previous, must_change_password: false } : previous));
-  }, []);
+  const can = useCallback(
+    (permission: string) => {
+      if (!user) return false;
+      return user.is_admin || user.permissions.includes(permission);
+    },
+    [user],
+  );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, authEnabled, loading, sessionError, login, logout, refresh: loadSession, changePassword }),
-    [user, authEnabled, loading, sessionError, login, logout, loadSession, changePassword],
+    () => ({ user, authEnabled, loading, sessionError, login, logout, refresh: loadSession, can }),
+    [user, authEnabled, loading, sessionError, login, logout, loadSession, can],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -125,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const { user, authEnabled, loading, sessionError, refresh } = useAuth();
+  const { mobileOpen, openMobile, closeMobile } = useShell();
   const pathname = usePathname();
 
   if (isPublicPath(pathname)) {
@@ -169,100 +173,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (user?.must_change_password) {
-    return <ForcedPasswordChange />;
-  }
-
   return (
     <div className="app-frame">
+      <button
+        type="button"
+        className="mobile-nav-toggle"
+        onClick={openMobile}
+        aria-label="باز کردن منو"
+        aria-expanded={mobileOpen}
+      >
+        <span aria-hidden="true">☰</span>
+      </button>
+      {mobileOpen ? (
+        <button type="button" className="sidebar-backdrop" onClick={closeMobile} aria-label="بستن منو" />
+      ) : null}
       <Sidebar />
       <main className="app-main">
         <div className="app-content">{children}</div>
       </main>
-    </div>
-  );
-}
-
-function ForcedPasswordChange() {
-  const { user, changePassword, logout } = useAuth();
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (newPassword !== confirmPassword) {
-      setError("تکرار رمز جدید با رمز جدید یکسان نیست.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await changePassword(currentPassword, newPassword);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
-        <div className="auth-brand">
-          <span className="brand-mark">ک</span>
-          <div>
-            <strong>تغییر رمز عبور الزامی است</strong>
-            <p className="muted small">
-              {user?.full_name || user?.email} — برای ادامه باید رمز عبور خود را تغییر دهید.
-            </p>
-          </div>
-        </div>
-
-        {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
-
-        <Field label="رمز عبور فعلی">
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-            dir="ltr"
-          />
-        </Field>
-        <Field label="رمز عبور جدید" hint="حداقل ۱۰ کاراکتر">
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            autoComplete="new-password"
-            required
-            dir="ltr"
-          />
-        </Field>
-        <Field label="تکرار رمز جدید">
-          <input
-            type="password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            autoComplete="new-password"
-            required
-            dir="ltr"
-          />
-        </Field>
-
-        <div className="auth-actions">
-          <button type="submit" className="button" disabled={busy}>
-            {busy ? "در حال ذخیره…" : "تغییر رمز و ادامه"}
-          </button>
-          <button type="button" className="button button-ghost" onClick={logout}>
-            خروج از حساب
-          </button>
-        </div>
-      </form>
     </div>
   );
 }

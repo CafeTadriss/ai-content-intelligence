@@ -13,6 +13,7 @@ class CategorySeed(TypedDict):
     name: str
     slug: str
     description: str
+    content_profile: str
 
 
 class KeywordSeed(TypedDict):
@@ -50,11 +51,13 @@ CATEGORY_SEEDS: list[CategorySeed] = [
         "name": "AI",
         "slug": "ai",
         "description": "Artificial intelligence, agents, tools and applied AI for professionals.",
+        "content_profile": "ai",
     },
     {
         "name": "Academic",
         "slug": "academic",
         "description": "Study skills, exam preparation and graduate entrance guidance.",
+        "content_profile": "academic",
     },
 ]
 

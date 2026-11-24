@@ -44,46 +44,69 @@ def _known_roles() -> str:
     return ", ".join(member.value for member in UserRole)
 
 
-def _create(db, *, email: str, password: str, role: str, full_name: str | None, actor: str) -> int:
+def _create(
+    db,
+    *,
+    username: str,
+    password: str,
+    role: str,
+    full_name: str | None,
+    actor: str,
+    email: str | None = None,
+) -> int:
     """Create one user. Returns an exit code (0 created, 3 already exists, 4 error)."""
     service = AuthService(db)
     try:
-        user = service.register(email=email, password=password, role=role, full_name=full_name, actor=actor)
+        user = service.register(
+            username=username,
+            email=email,
+            password=password,
+            role=role,
+            full_name=full_name,
+            actor=actor,
+        )
     except Exception as exc:  # BusinessRuleError and anything unexpected.
         message = str(getattr(exc, "detail", None) or exc)
         if "already exists" in message:
-            print(f"exists   : {email} (no change)")
+            print(f"exists   : {username} (no change)")
             return 3
-        print(f"error    : {email}: {message}", file=sys.stderr)
+        print(f"error    : {username}: {message}", file=sys.stderr)
         return 4
-    print(f"created  : {user.email} (role={user.role})")
+    print(f"created  : {user.username} (role={user.role})")
     return 0
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     settings = get_settings()
-    email = (args.email or settings.auth_bootstrap_admin_email or "").strip().lower()
+    username = (
+        args.username
+        or settings.auth_bootstrap_admin_username
+        or settings.auth_bootstrap_admin_email
+        or ""
+    ).strip()
+    if "@" in username:
+        username = username.split("@", 1)[0]
     password = args.password or (
         settings.auth_bootstrap_admin_password.get_secret_value()
         if settings.auth_bootstrap_admin_password is not None
         else ""
     )
-    if not email or not password:
+    if not username or not password:
         print(
-            "Bootstrap requires AUTH_BOOTSTRAP_ADMIN_EMAIL and "
-            "AUTH_BOOTSTRAP_ADMIN_PASSWORD (env) or --email/--password.",
+            "Bootstrap requires AUTH_BOOTSTRAP_ADMIN_EMAIL/USERNAME and "
+            "AUTH_BOOTSTRAP_ADMIN_PASSWORD (env) or --username/--password.",
             file=sys.stderr,
         )
         return 2
 
     with SessionLocal() as db:
-        existing = AuthService(db).get_by_email(email)
+        existing = AuthService(db).get_by_username(username)
         if existing is not None:
-            print(f"exists   : {existing.email} (role={existing.role}) — bootstrap is idempotent, no change.")
+            print(f"exists   : {existing.username} (role={existing.role}) — bootstrap is idempotent, no change.")
             return 0
         code = _create(
             db,
-            email=email,
+            username=username,
             password=password,
             role=UserRole.ADMIN.value,
             full_name=args.full_name,
@@ -101,11 +124,12 @@ def cmd_create_user(args: argparse.Namespace) -> int:
     with SessionLocal() as db:
         return _create(
             db,
-            email=args.email,
+            username=args.username,
             password=password,
             role=args.role,
             full_name=args.full_name,
             actor="auth_cli",
+            email=args.email,
         )
 
 
@@ -114,13 +138,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     boot = sub.add_parser("bootstrap", help="Create the first admin from env vars or flags (idempotent).")
-    boot.add_argument("--email", default=None, help="Admin email (defaults to AUTH_BOOTSTRAP_ADMIN_EMAIL).")
+    boot.add_argument("--username", default=None, help="Admin username (defaults to AUTH_BOOTSTRAP_ADMIN_EMAIL).")
     boot.add_argument("--password", default=None, help="Admin password (defaults to AUTH_BOOTSTRAP_ADMIN_PASSWORD).")
     boot.add_argument("--full-name", default=None, help="Optional display name.")
     boot.set_defaults(func=cmd_bootstrap)
 
     user = sub.add_parser("create-user", help="Create a single user with an explicit role.")
-    user.add_argument("--email", required=True)
+    user.add_argument("--username", required=True)
+    user.add_argument("--email", default=None, help="Optional contact email.")
     user.add_argument("--password", default=None, help="Omit to be prompted (recommended).")
     user.add_argument("--role", default=UserRole.EDITOR.value, help=f"One of: {_known_roles()}")
     user.add_argument("--full-name", default=None)

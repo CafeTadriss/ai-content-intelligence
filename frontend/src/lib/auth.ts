@@ -12,36 +12,44 @@ export const AUTH_CHANGE_EVENT = "cafetadris:auth-change";
 
 export interface AuthUser {
   user_id: string;
-  email: string;
+  username: string;
+  email: string | null;
   role: string;
   full_name: string | null;
   must_change_password: boolean;
   /** ``null`` means unrestricted (admin); an array is the scoped category set. */
   category_ids: string[] | null;
   is_admin: boolean;
+  /** Named capabilities resolved by the backend (see app/domain/permissions.py). */
+  permissions: string[];
 }
 
 export interface LoginResponse {
   access_token: string;
   token_type: string;
   user_id: string;
-  email: string;
+  username: string;
+  email: string | null;
   role: string;
   full_name: string | null;
   must_change_password: boolean;
   category_ids: string[];
+  is_admin: boolean;
+  permissions: string[];
 }
 
 export interface MeResponse {
   authenticated: boolean;
   reason?: string;
   user_id?: string;
-  email?: string;
+  username?: string;
+  email?: string | null;
   role?: string;
   full_name?: string | null;
   must_change_password?: boolean;
   category_ids?: string[] | null;
   is_admin?: boolean;
+  permissions?: string[];
 }
 
 export function getStoredToken(): string | null {
@@ -90,11 +98,28 @@ export function roleTone(role: string | undefined | null): "violet" | "sky" | "g
 export function meToUser(me: MeResponse): AuthUser {
   return {
     user_id: me.user_id ?? "",
-    email: me.email ?? "",
+    username: me.username ?? "",
+    email: me.email ?? null,
     role: me.role ?? "viewer",
     full_name: me.full_name ?? null,
     must_change_password: me.must_change_password ?? false,
     category_ids: me.category_ids ?? null,
     is_admin: me.is_admin ?? false,
+    permissions: me.permissions ?? [],
   };
+}
+
+/** Progressive-disclosure helper. Authorization is still enforced server-side. */
+export function hasPermission(
+  user: Pick<AuthUser, "is_admin" | "permissions"> | null | undefined,
+  permission: string,
+): boolean {
+  if (!user) return false;
+  if (user.is_admin) return true;
+  return user.permissions.includes(permission);
+}
+
+export function displayName(user: Pick<AuthUser, "full_name" | "username"> | null | undefined): string {
+  if (!user) return "";
+  return user.full_name || user.username || "";
 }

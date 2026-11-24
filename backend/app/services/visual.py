@@ -41,7 +41,11 @@ from app.models.intelligence import (
     VisualBrief,
 )
 from app.providers.images.base import ImageGenerationRequest
-from app.providers.images.factory import build_image_provider
+from app.providers.images.factory import (
+    DEFAULT_OPENROUTER_BASE_URL,
+    DEFAULT_OPENROUTER_MODEL,
+    build_image_provider,
+)
 from app.providers.storage.local import LocalFileStorage
 from app.repositories.intelligence import AuditRepository
 
@@ -70,6 +74,26 @@ ACTIVE_STATUSES = {
     VisualBriefStatus.PROMPT_APPROVED.value,
     VisualBriefStatus.REJECTED.value,
 }
+
+PROVIDER_TYPES = {"openai_images", "openrouter_images", "mock"}
+
+# Extra settings are provider options, never secrets. Drop anything that looks
+# like a credential so a key cannot be smuggled into the database through the
+# settings form.
+_SECRET_SETTING_MARKERS = ("key", "token", "secret", "password", "authorization")
+
+
+def _sanitize_extra_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
+    if not settings:
+        return {}
+    cleaned: dict[str, Any] = {}
+    for raw_key, value in settings.items():
+        key = str(raw_key).strip()
+        if not key or any(marker in key.lower() for marker in _SECRET_SETTING_MARKERS):
+            continue
+        if value is None or isinstance(value, (str, int, float, bool, list, dict)):
+            cleaned[key] = value
+    return cleaned
 
 
 class VisualService:
@@ -365,18 +389,24 @@ class VisualService:
         base_url: str,
         model_name: str,
         api_key_env_var: str,
+        extra_settings: dict[str, Any] | None = None,
         actor: str = "system",
         is_active: bool = False,
     ) -> ImageProviderConfig:
-        if provider_type not in {"openai_images", "mock"}:
-            raise BusinessRuleError("provider_type must be 'openai_images' or 'mock'.")
+        if provider_type not in PROVIDER_TYPES:
+            raise BusinessRuleError(
+                "provider_type must be one of: " + ", ".join(sorted(PROVIDER_TYPES)) + "."
+            )
+        if provider_type != "mock" and not api_key_env_var.strip():
+            raise BusinessRuleError("An API key environment variable name is required.")
         if provider_type == "openai_images":
-            if not api_key_env_var.strip():
-                raise BusinessRuleError("An API key environment variable name is required.")
             if not base_url.strip():
                 raise BusinessRuleError("A base URL is required.")
             if not model_name.strip():
                 raise BusinessRuleError("A model name is required.")
+        if provider_type == "openrouter_images":
+            base_url = base_url.strip() or DEFAULT_OPENROUTER_BASE_URL
+            model_name = model_name.strip() or DEFAULT_OPENROUTER_MODEL
         existing = self.db.query(ImageProviderConfig).filter(ImageProviderConfig.name == name).first()
         if existing is not None:
             raise BusinessRuleError("An image provider configuration with this name already exists.")
@@ -386,6 +416,7 @@ class VisualService:
             base_url=(base_url or "").strip() or "unused",
             model_name=(model_name or "").strip() or "unused",
             api_key_env_var=api_key_env_var.strip(),
+            extra_settings=_sanitize_extra_settings(extra_settings),
             is_active=is_active,
         )
         if is_active:
@@ -410,6 +441,7 @@ class VisualService:
         base_url: str | None = None,
         model_name: str | None = None,
         api_key_env_var: str | None = None,
+        extra_settings: dict[str, Any] | None = None,
         is_active: bool | None = None,
     ) -> ImageProviderConfig:
         config = self.db.get(ImageProviderConfig, config_id)
@@ -421,6 +453,8 @@ class VisualService:
             config.model_name = model_name.strip()
         if api_key_env_var is not None:
             config.api_key_env_var = api_key_env_var.strip()
+        if extra_settings is not None:
+            config.extra_settings = _sanitize_extra_settings(extra_settings)
         if is_active is True:
             self._deactivate_others(config)
             config.is_active = True
@@ -501,7 +535,7 @@ class VisualService:
         # environment only at call time and is never stored or echoed.
         fallback = ImageProviderConfig(
             name="env",
-            provider_type="openai_images",
+            provider_type=self.settings.image_provider_type,
             base_url=self.settings.image_provider_base_url,
             model_name=self.settings.image_model_name,
             api_key_env_var="IMAGE_API_KEY",

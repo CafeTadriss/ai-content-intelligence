@@ -111,9 +111,14 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """
 
     __tablename__ = "users"
-    __table_args__ = (Index("ix_users_email_lower", text("lower(email)"), unique=True),)
+    __table_args__ = (
+        Index("ix_users_email_lower", text("lower(email)"), unique=True),
+        Index("ix_users_username_lower", text("lower(username)"), unique=True),
+    )
 
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Logging in is username-based. Email is optional contact metadata only.
+    username: Mapped[str] = mapped_column(String(150), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32), nullable=False)

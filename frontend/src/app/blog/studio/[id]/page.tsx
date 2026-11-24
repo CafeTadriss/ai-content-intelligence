@@ -53,7 +53,7 @@ function ArticleEditor({ article, onChanged }: { article: BlogArticleAdmin; onCh
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const actor = user?.full_name || user?.email || "editor";
+  const actor = user?.username || user?.full_name || "editor";
   const canReview = !user || user.is_admin || user.role === "reviewer";
   const readOnly = article.status === "published";
 

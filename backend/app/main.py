@@ -60,7 +60,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # runs only when the env credentials are present, and AuthService.register
     # rejects duplicates. This closes the "auth on, zero users" chicken-and-egg
     # for fresh deployments that do not run the auth_cli manually.
-    if settings.auth_enabled and settings.auth_bootstrap_admin_email and settings.auth_bootstrap_admin_password:
+    bootstrap_identity = settings.auth_bootstrap_admin_username or settings.auth_bootstrap_admin_email
+    if settings.auth_enabled and bootstrap_identity and settings.auth_bootstrap_admin_password:
         try:
             from app.db.session import SessionLocal
             from app.models.enums import UserRole
@@ -68,16 +69,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
             with SessionLocal() as db:
                 service = AuthService(db, settings)
-                email = settings.auth_bootstrap_admin_email.strip().lower()
-                if service.get_by_email(email) is None:
+                identity = bootstrap_identity.strip().lower()
+                username = identity.split("@", 1)[0] if "@" in identity else identity
+                if service.get_by_username(username) is None:
                     service.register(
-                        email=email,
+                        username=username,
+                        email=identity if "@" in identity else None,
                         password=settings.auth_bootstrap_admin_password.get_secret_value(),
                         role=UserRole.ADMIN.value,
                         full_name="System Administrator",
                         actor="startup_bootstrap",
                     )
-                    logger.info("bootstrap_admin_created", extra={"extra_fields": {"email": email}})
+                    logger.info("bootstrap_admin_created", extra={"extra_fields": {"username": username}})
         except Exception:
             logger.exception("bootstrap_admin_creation_failed")
 

@@ -205,10 +205,12 @@ def build_telegram_writer(
     category_slug: str,
     llm,
     settings: Settings,
+    content_profile: str | None = None,
 ) -> BaseContentWriter:
-    if category_slug == "ai":
+    profile = content_profile if content_profile in {"ai", "academic"} else category_slug
+    if profile == "ai":
         return TelegramAIWriter(llm, settings)
-    if category_slug == "academic":
+    if profile == "academic":
         return TelegramAcademicWriter(llm, settings)
     raise ValueError(f"Unsupported Telegram category: {category_slug}")
 

@@ -34,8 +34,8 @@ export default function WriterConfigPage() {
   return (
     <>
       <PageHeader
-        title="پیکربندی نویسنده‌ها"
-        subtitle="پنج نویسنده مستقل با پرامپت‌های نسخه‌دار، اسکیمای خروجی و اعتبارسنج اختصاصی. این صفحه فقط‌خواندنی است."
+        title="تنظیمات"
+        subtitle="محدودیت‌های اجرا، تولید تصویر و پیکربندی نویسنده‌ها در یک جا. پیکربندی نویسنده‌ها فقط‌خواندنی است و از فایل‌های نسخه‌دار خوانده می‌شود."
         actions={<Badge tone="sky">نسخه پرامپت {faNumber(1)}</Badge>}
       />
 
@@ -152,6 +152,10 @@ const LIMIT_LABELS: Array<{ key: string; label: string; hint: string }> = [
   { key: "reels_target_academic", label: "انتخاب ریلز آکادمیک", hint: "پیش‌فرض ۷" },
   { key: "long_form_target_ai", label: "انتخاب بلندمدت هوش مصنوعی", hint: "پیش‌فرض ۷" },
   { key: "long_form_target_academic", label: "انتخاب بلندمدت آکادمیک", hint: "پیش‌فرض ۷" },
+  { key: "discovery_target_default", label: "هدف کشف دسته‌های تازه", hint: "برای هر دسته تازه افزوده‌شده" },
+  { key: "approval_target_default", label: "تأیید موردنیاز دسته‌های تازه", hint: "پیش‌فرض ۱۵" },
+  { key: "reels_target_default", label: "انتخاب ریلز دسته‌های تازه", hint: "پیش‌فرض ۷" },
+  { key: "long_form_target_default", label: "انتخاب بلندمدت دسته‌های تازه", hint: "پیش‌فرض ۷" },
   { key: "discovery_processes", label: "فرایندهای کشف", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
   { key: "content_processes", label: "فرایندهای تولید محتوا", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
 ];
@@ -221,7 +225,22 @@ function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
 
 const PROVIDER_TYPE_LABELS: Record<string, string> = {
   openai_images: "سازگار با OpenAI",
+  openrouter_images: "OpenRouter",
   mock: "آزمایشی (Mock)",
+};
+
+const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; modelName: string; envVar: string }> = {
+  openai_images: {
+    baseUrl: "https://api.openai.com/v1",
+    modelName: "gpt-image-1",
+    envVar: "IMAGE_API_KEY",
+  },
+  openrouter_images: {
+    baseUrl: "https://openrouter.ai/api/v1",
+    modelName: "google/gemini-2.5-flash-image",
+    envVar: "OPENROUTER_API_KEY",
+  },
+  mock: { baseUrl: "unused", modelName: "unused", envVar: "" },
 };
 
 interface ImageProviderDraft {
@@ -230,6 +249,8 @@ interface ImageProviderDraft {
   base_url: string;
   model_name: string;
   api_key_env_var: string;
+  referrer: string;
+  title: string;
   is_active: boolean;
 }
 
@@ -243,6 +264,8 @@ function ImageProviderSettings() {
     base_url: "https://api.openai.com/v1",
     model_name: "gpt-image-1",
     api_key_env_var: "IMAGE_API_KEY",
+    referrer: "",
+    title: "کافه‌تدریس",
     is_active: true,
   });
   const [busy, setBusy] = useState(false);
@@ -265,8 +288,22 @@ function ImageProviderSettings() {
   }
 
   function createProvider() {
+    const extra_settings: Record<string, unknown> = {};
+    if (draft.provider_type === "openrouter_images") {
+      if (draft.referrer.trim()) extra_settings.referrer = draft.referrer.trim();
+      if (draft.title.trim()) extra_settings.title = draft.title.trim();
+    }
+    const payload = {
+      name: draft.name,
+      provider_type: draft.provider_type,
+      base_url: draft.base_url,
+      model_name: draft.model_name,
+      api_key_env_var: draft.api_key_env_var,
+      extra_settings,
+      is_active: draft.is_active,
+    };
     void submit(
-      () => apiPost<ImageProviderConfig>("/settings/image-providers", draft),
+      () => apiPost<ImageProviderConfig>("/settings/image-providers", payload),
       "پیکربندی تولید تصویر ذخیره شد.",
     );
   }
@@ -291,9 +328,10 @@ function ImageProviderSettings() {
       <InlineAlert tone="info" title="کلید API فقط از env خوانده می‌شود">
         سریع‌ترین راه: در فایل <span className="mono">.env</span> مقدار <span className="mono">IMAGE_API_KEY</span> و
         در صورت نیاز <span className="mono">IMAGE_PROVIDER_BASE_URL</span> و{" "}
-        <span className="mono">IMAGE_MODEL_NAME</span> را تنظیم و سرویس بک‌اند را دوباره بسازید. حتی بدون رکورد در
-        پایگاه‌داده، تولید تصویر از همین متغیرها استفاده می‌کند. اگر پیکربندی را همین‌جا تعریف کنید، فقط «نامِ» متغیر
-        محیطیِ کلید ذخیره می‌شود و مقدار واقعی هنگام فراخوانی از env خوانده می‌شود.
+        <span className="mono">IMAGE_MODEL_NAME</span> را تنظیم و سرویس بک‌اند را دوباره بسازید. برای OpenRouter،
+        <span className="mono">OPENROUTER_API_KEY</span> را تنظیم کنید و نوع ارائه‌دهنده را «OpenRouter» بگذارید؛ آدرس
+        پایه و مدل پیش‌فرض (<span className="mono">google/gemini-2.5-flash-image</span>) به‌صورت خودکار اعمال می‌شوند. اگر پیکربندی را
+        همین‌جا تعریف کنید، فقط «نامِ» متغیر محیطیِ کلید ذخیره می‌شود و مقدار واقعی هنگام فراخوانی از env خوانده می‌شود.
       </InlineAlert>
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success" title="ذخیره شد">{notice}</InlineAlert> : null}
@@ -330,7 +368,17 @@ function ImageProviderSettings() {
         <Field label="نوع ارائه‌دهنده">
           <select
             value={draft.provider_type}
-            onChange={(event) => setDraft((current) => ({ ...current, provider_type: event.target.value }))}
+            onChange={(event) => {
+              const providerType = event.target.value;
+              const defaults = PROVIDER_DEFAULTS[providerType];
+              setDraft((current) => ({
+                ...current,
+                provider_type: providerType,
+                base_url: defaults?.baseUrl ?? current.base_url,
+                model_name: defaults?.modelName ?? current.model_name,
+                api_key_env_var: defaults?.envVar ?? current.api_key_env_var,
+              }));
+            }}
           >
             {Object.entries(PROVIDER_TYPE_LABELS).map(([value, label]) => (
               <option key={value} value={value}>
@@ -339,27 +387,52 @@ function ImageProviderSettings() {
             ))}
           </select>
         </Field>
-        <Field label="آدرس پایه" hint="مثلاً https://api.openai.com/v1">
+        <Field label="آدرس پایه" hint="برای OpenRouter می‌توانید خالی بگذارید تا پیش‌فرض اعمال شود">
           <input
             type="text"
+            dir="ltr"
             value={draft.base_url}
+            placeholder={PROVIDER_DEFAULTS[draft.provider_type]?.baseUrl}
             onChange={(event) => setDraft((current) => ({ ...current, base_url: event.target.value }))}
           />
         </Field>
-        <Field label="مدل تصویر" hint="مثلاً gpt-image-1">
+        <Field label="مدل تصویر" hint="برای OpenRouter پیش‌فرض google/gemini-2.5-flash-image است">
           <input
             type="text"
+            dir="ltr"
             value={draft.model_name}
+            placeholder={PROVIDER_DEFAULTS[draft.provider_type]?.modelName}
             onChange={(event) => setDraft((current) => ({ ...current, model_name: event.target.value }))}
           />
         </Field>
-        <Field label="متغیر محیطی کلید" hint="فقط نام متغیر؛ مثلاً IMAGE_API_KEY">
+        <Field label="متغیر محیطی کلید" hint="فقط نام متغیر؛ مثلاً OPENROUTER_API_KEY">
           <input
             type="text"
+            dir="ltr"
             value={draft.api_key_env_var}
             onChange={(event) => setDraft((current) => ({ ...current, api_key_env_var: event.target.value }))}
           />
         </Field>
+        {draft.provider_type === "openrouter_images" ? (
+          <>
+            <Field label="آدرس ارجاع‌دهنده" hint="هدر HTTP-Referer در OpenRouter (اختیاری)">
+              <input
+                type="url"
+                dir="ltr"
+                value={draft.referrer}
+                placeholder="https://cafetadris.example"
+                onChange={(event) => setDraft((current) => ({ ...current, referrer: event.target.value }))}
+              />
+            </Field>
+            <Field label="عنوان برنامه" hint="هدر X-Title در OpenRouter (اختیاری)">
+              <input
+                type="text"
+                value={draft.title}
+                onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))}
+              />
+            </Field>
+          </>
+        ) : null}
         <Field label="فعال" hint="فقط یک پیکربندی فعال می‌تواند باشد">
           <input
             type="checkbox"
@@ -384,6 +457,21 @@ function ProviderRow({
   const [baseUrl, setBaseUrl] = useState(config.base_url);
   const [modelName, setModelName] = useState(config.model_name);
   const [envVar, setEnvVar] = useState(config.api_key_env_var);
+  const [referrer, setReferrer] = useState(String(config.extra_settings?.referrer ?? ""));
+  const [title, setTitle] = useState(String(config.extra_settings?.title ?? ""));
+  const isOpenRouter = config.provider_type === "openrouter_images";
+
+  function save() {
+    const extra_settings = isOpenRouter
+      ? { ...config.extra_settings, referrer: referrer.trim(), title: title.trim() }
+      : config.extra_settings;
+    onSave({
+      base_url: baseUrl,
+      model_name: modelName,
+      api_key_env_var: envVar,
+      extra_settings,
+    });
+  }
 
   return (
     <Card className="package-card">
@@ -408,21 +496,46 @@ function ProviderRow({
       {config.provider_type !== "mock" ? (
         <div className="form-grid">
           <Field label="آدرس پایه">
-            <input type="text" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} />
+            <input
+              type="text"
+              dir="ltr"
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+            />
           </Field>
           <Field label="مدل تصویر">
-            <input type="text" value={modelName} onChange={(event) => setModelName(event.target.value)} />
+            <input
+              type="text"
+              dir="ltr"
+              value={modelName}
+              onChange={(event) => setModelName(event.target.value)}
+            />
           </Field>
           <Field label="متغیر محیطی کلید" hint="فقط نام متغیر؛ مقدار واقعی در env می‌ماند">
-            <input type="text" value={envVar} onChange={(event) => setEnvVar(event.target.value)} />
+            <input
+              type="text"
+              dir="ltr"
+              value={envVar}
+              onChange={(event) => setEnvVar(event.target.value)}
+            />
           </Field>
+          {isOpenRouter ? (
+            <>
+              <Field label="آدرس ارجاع‌دهنده" hint="هدر HTTP-Referer در OpenRouter">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={referrer}
+                  onChange={(event) => setReferrer(event.target.value)}
+                />
+              </Field>
+              <Field label="عنوان برنامه" hint="هدر X-Title در OpenRouter">
+                <input type="text" value={title} onChange={(event) => setTitle(event.target.value)} />
+              </Field>
+            </>
+          ) : null}
           <Field label="ذخیره تغییرات">
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() => onSave({ base_url: baseUrl, model_name: modelName, api_key_env_var: envVar })}
-            >
+            <button type="button" className="button" disabled={busy} onClick={save}>
               ذخیره
             </button>
           </Field>

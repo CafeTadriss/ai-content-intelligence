@@ -6,10 +6,9 @@ decision; every human decision writes an audit event.
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.errors import BusinessRuleError
 from app.models.discovery import DiscoveryCycle, Topic

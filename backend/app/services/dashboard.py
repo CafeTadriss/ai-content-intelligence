@@ -43,7 +43,8 @@ class DashboardService:
         approved = self.topics.list_approved(cycle_id)
         approved_counts = Counter(topic.category.slug if topic.category else "unknown" for topic in approved)
         runtime = RuntimeSettingsService(self.db)
-        limits = runtime.get_limits()
+        discovery_expected = runtime.discovery_targets()
+        category_slugs = list(discovery_expected) or runtime.category_slugs()
         approval_expected = runtime.approval_targets()
         reels_expected = runtime.selection_targets(SelectionType.REELS.value)
         long_form_expected = runtime.selection_targets(SelectionType.LONG_FORM.value)
@@ -75,12 +76,12 @@ class DashboardService:
 
         pipeline = DashboardPipelineRead(
             discovery_total=len(all_topics),
-            discovery_expected=limits["discovery_target_ai"] + limits["discovery_target_academic"],
-            approved={slug: approved_counts.get(slug, 0) for slug in ("ai", "academic")},
+            discovery_expected=sum(discovery_expected.values()),
+            approved={slug: approved_counts.get(slug, 0) for slug in category_slugs},
             approval_expected=approval_expected,
-            reels={slug: reels_counts.get(slug, 0) for slug in ("ai", "academic")},
+            reels={slug: reels_counts.get(slug, 0) for slug in category_slugs},
             reels_expected=reels_expected,
-            long_form={slug: long_form_counts.get(slug, 0) for slug in ("ai", "academic")},
+            long_form={slug: long_form_counts.get(slug, 0) for slug in category_slugs},
             long_form_expected=long_form_expected,
             research_completed=research_completed,
             research_expected=len(approved),

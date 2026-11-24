@@ -1,4 +1,8 @@
-"""Authentication endpoints: login, current principal, password change, user administration."""
+"""Authentication endpoints: username login, current principal, user administration.
+
+Credentials are administered centrally by the super admin; there is deliberately
+no self-service password change endpoint.
+"""
 
 from __future__ import annotations
 
@@ -10,13 +14,17 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, client_ip, get_current_principal, require_admin
+from app.domain.permissions import permissions_for
 from app.services.auth import AuthService
 
 router = APIRouter(tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=255)
+    # Username is the login identity. Email is accepted only for backwards
+    # compatibility with older clients; it resolves to the same account.
+    username: str | None = Field(default=None, min_length=1, max_length=150)
+    email: str | None = Field(default=None, min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -24,16 +32,20 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user_id: uuid.UUID
-    email: str
+    username: str
+    email: str | None
     role: str
     full_name: str | None
     must_change_password: bool
     category_ids: list[uuid.UUID]
+    is_admin: bool
+    permissions: list[str]
 
 
 class UserRead(BaseModel):
     id: uuid.UUID
-    email: str
+    username: str
+    email: str | None
     full_name: str | None
     role: str
     is_active: bool
@@ -44,14 +56,16 @@ class UserRead(BaseModel):
 
 
 class UserCreateRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=255)
+    username: str = Field(min_length=3, max_length=150)
     password: str = Field(min_length=1, max_length=1024)
     role: str
+    email: str | None = Field(default=None, max_length=255)
     full_name: str | None = Field(default=None, max_length=255)
     category_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class UserUpdateRequest(BaseModel):
+    username: str | None = Field(default=None, min_length=3, max_length=150)
     role: str | None = None
     is_active: bool | None = None
     full_name: str | None = Field(default=None, max_length=255)
@@ -59,14 +73,10 @@ class UserUpdateRequest(BaseModel):
     new_password: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
-class ChangePasswordRequest(BaseModel):
-    current_password: str = Field(min_length=1, max_length=1024)
-    new_password: str = Field(min_length=1, max_length=1024)
-
-
 def _read_user(user) -> UserRead:
     return UserRead(
         id=user.id,
+        username=user.username,
         email=user.email,
         full_name=user.full_name,
         role=user.role,
@@ -80,7 +90,12 @@ def _read_user(user) -> UserRead:
 
 @router.post("/auth/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: DbSession, request: Request) -> LoginResponse:
+    if not payload.username and not payload.email:
+        from app.core.errors import BusinessRuleError
+
+        raise BusinessRuleError("Username is required.")
     user, token = AuthService(db).authenticate(
+        username=payload.username,
         email=payload.email,
         password=payload.password,
         client_ip=client_ip(request),
@@ -88,11 +103,14 @@ def login(payload: LoginRequest, db: DbSession, request: Request) -> LoginRespon
     return LoginResponse(
         access_token=token,
         user_id=user.id,
+        username=user.username,
         email=user.email,
         role=user.role,
         full_name=user.full_name,
         must_change_password=user.must_change_password,
         category_ids=user.category_ids,
+        is_admin=user.role == "admin",
+        permissions=permissions_for(user.role),
     )
 
 
@@ -104,32 +122,15 @@ def me(principal: Annotated[object, Depends(get_current_principal)]) -> dict:
     return {
         "authenticated": True,
         "user_id": str(principal.user_id),
+        "username": principal.username,
         "email": principal.email,
         "role": principal.role,
         "full_name": principal.full_name,
         "must_change_password": principal.must_change_password,
         "category_ids": [str(value) for value in allowed] if allowed is not None else None,
         "is_admin": principal.is_admin(),
+        "permissions": principal.permissions,
     }
-
-
-@router.post("/auth/change-password", response_model=UserRead)
-def change_password(
-    payload: ChangePasswordRequest,
-    db: DbSession,
-    principal: Annotated[object, Depends(get_current_principal)],
-) -> UserRead:
-    if principal is None:
-        # Auth disabled in development: nothing to change.
-        from app.core.errors import BusinessRuleError
-
-        raise BusinessRuleError("Password change requires authentication to be enabled.")
-    user = AuthService(db).change_password(
-        user_id=principal.user_id,  # type: ignore[attr-defined]
-        current_password=payload.current_password,
-        new_password=payload.new_password,
-    )
-    return _read_user(user)
 
 
 @router.get("/auth/users", response_model=list[UserRead])
@@ -147,17 +148,17 @@ def create_user(
     principal: Annotated[object, Depends(get_current_principal)],
     _guard: Annotated[None, Depends(require_admin)],
 ) -> UserRead:
-    actor = principal.email if principal is not None else "system"
+    actor = principal.username if principal is not None else "system"
     user = AuthService(db).register(
+        username=payload.username,
         email=payload.email,
         password=payload.password,
         role=payload.role,
         full_name=payload.full_name,
         actor=actor,
         category_ids=payload.category_ids,
-        # Admin-set passwords are temporary; the owner must choose their own
-        # before the API opens up for them.
-        must_change_password=True,
+        # Credentials are administered by the super admin; no forced change.
+        must_change_password=False,
     )
     return _read_user(user)
 
@@ -170,9 +171,10 @@ def update_user(
     principal: Annotated[object, Depends(get_current_principal)],
     _guard: Annotated[None, Depends(require_admin)],
 ) -> UserRead:
-    actor = principal.email if principal is not None else "system"
+    actor = principal.username if principal is not None else "system"
     user = AuthService(db).admin_update_user(
         user_id=user_id,
+        username=payload.username,
         role=payload.role,
         is_active=payload.is_active,
         full_name=payload.full_name,

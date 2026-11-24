@@ -24,6 +24,11 @@ class Category(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    # Reuse the AI or academic editorial profile (writers, scoring, quality)
+    # while keeping the category itself fully user-defined.
+    content_profile: Mapped[str] = mapped_column(
+        String(32), default="academic", server_default="academic", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     keywords: Mapped[list[Keyword]] = relationship(back_populates="category", cascade="all, delete-orphan")

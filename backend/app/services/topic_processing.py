@@ -92,6 +92,8 @@ class ScoringInput:
     description: str
     keyword: str
     category_slug: str
+    # "ai" or "academic"; user-defined categories pick one editorial profile.
+    content_profile: str = ""
     sources: Sequence[Any] = field(default_factory=tuple)
     courses: Sequence[Course] = field(default_factory=tuple)
     reference_date: datetime | None = None
@@ -134,9 +136,10 @@ class TopicScoringService:
         text = f"{data.title} {data.description} {data.keyword}".casefold()
 
         trend = self._trend_score(text, now.year, len(data.sources))
-        relevance = self._relevance_score(title, text, data.keyword, data.category_slug)
+        profile = data.content_profile or data.category_slug
+        relevance = self._relevance_score(title, text, data.keyword, profile)
         educational = self._educational_score(text)
-        audience = self._audience_score(text, data.category_slug)
+        audience = self._audience_score(text, profile)
         course_relevance, matched_course = self._course_score(text, data.keyword, data.courses)
 
         weights = self.weights.as_dict()
@@ -161,7 +164,7 @@ class TopicScoringService:
         reason = self._recommendation_reason(
             relevance, educational, audience, course_relevance, len(data.sources), matched_course
         )
-        angle = self._content_angle(data.keyword, data.category_slug)
+        angle = self._content_angle(data.keyword, profile)
         return ScoreResult(
             trend=trend,
             relevance=relevance,

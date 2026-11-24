@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     # active, the pipeline falls back to these environment values so images
     # can be generated without touching the database. The key is resolved only
     # at call time and is never stored in the database or echoed in responses.
+    image_provider_type: str = "openai_images"
     image_provider_base_url: str = "https://api.openai.com/v1"
     image_api_key: SecretStr | None = None
     image_model_name: str = "gpt-image-1"
@@ -187,9 +188,14 @@ class Settings(BaseSettings):
     auth_secret_key: SecretStr | None = None
     auth_token_ttl_seconds: int = 86_400
     auth_pbkdf2_iterations: int = 200_000
+    auth_bootstrap_admin_username: str | None = None
     auth_bootstrap_admin_email: str | None = None
     auth_bootstrap_admin_password: SecretStr | None = None
     auth_min_password_length: int = 10
+    # Documented bootstrap super-admin seeded idempotently by ``python -m app.seed``.
+    # The password policy is intentionally bypassed for this one account.
+    auth_default_admin_username: str = "admin"
+    auth_default_admin_password: SecretStr = SecretStr("admin")
 
     # Content generation
     writer_max_attempts: int = 2

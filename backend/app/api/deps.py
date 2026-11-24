@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AuthenticationError, NotFoundError, PermissionDeniedError
 from app.db.session import get_db
+from app.domain.permissions import Permission
 from app.models.enums import UserRole
 from app.services.auth import Principal
 
@@ -55,10 +56,6 @@ _PUBLIC_PATHS = {"/api/v1/auth/login"}
 # Public blog reads stay anonymous: they only ever serve PUBLISHED articles.
 _PUBLIC_PREFIXES = ("/api/v1/public/",)
 
-# A user flagged for a forced password change may only inspect their session
-# and change the password; everything else stays closed until they do.
-_PASSWORD_CHANGE_PATHS = {"/api/v1/auth/me", "/api/v1/auth/change-password"}
-
 
 def require_authentication(request: Request) -> None:
     """Router-level gate: authenticate every v1 request when auth is enabled."""
@@ -72,16 +69,7 @@ def require_authentication(request: Request) -> None:
         return
     # Reuses the per-request principal cache, so handlers that also depend on
     # ``get_current_principal`` do not verify the token twice.
-    principal = get_current_principal(request)
-    if (
-        principal is not None
-        and principal.must_change_password
-        and request.url.path not in _PASSWORD_CHANGE_PATHS
-    ):
-        raise PermissionDeniedError(
-            "You must change your password before using the API.",
-            details={"reason": "password_change_required"},
-        )
+    get_current_principal(request)
 
 
 def _verify(token: str, settings) -> Principal:
@@ -208,6 +196,27 @@ def require_roles(*roles: str) -> Callable[[Principal | None], Principal | None]
     return _dependency
 
 
+def require_permission(permission: Permission | str) -> Callable[[Principal | None], Principal | None]:
+    """Build a dependency that demands a named permission (see domain/permissions).
+
+    This is the preferred guard for new endpoints: it keeps the role matrix in
+    one place instead of repeating role literals at every route.
+    """
+    value = permission.value if isinstance(permission, Permission) else permission
+
+    def _dependency(principal: Annotated[Principal | None, Depends(get_current_principal)]) -> Principal | None:
+        if principal is None:
+            return None
+        if principal.is_admin() or principal.has(value):
+            return principal
+        raise PermissionDeniedError(
+            "You do not have permission to perform this action.",
+            details={"required_permission": value, "your_role": principal.role},
+        )
+
+    return _dependency
+
+
 # Ready-made guards for common permission levels.
 require_admin = require_roles(UserRole.ADMIN.value)
 require_editor = require_roles(UserRole.ADMIN.value, UserRole.EDITOR.value)
@@ -229,6 +238,7 @@ __all__ = [
     "require_admin",
     "require_authentication",
     "require_editor",
+    "require_permission",
     "require_reviewer",
     "require_roles",
 ]

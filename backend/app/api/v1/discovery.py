@@ -71,10 +71,18 @@ def create_cycle(
     # scoped managers work inside cycles created here or by admins.
     from app.services.runtime_settings import RuntimeSettingsService
 
-    limits = RuntimeSettingsService(repo.db).get_limits()
+    runtime = RuntimeSettingsService(repo.db)
+    targets = runtime.discovery_targets()
+    if payload.category_targets:
+        targets.update({slug: int(value) for slug, value in payload.category_targets.items()})
+    if payload.target_ai_count:
+        targets["ai"] = payload.target_ai_count
+    if payload.target_academic_count:
+        targets["academic"] = payload.target_academic_count
     cycle = DiscoveryCycle(
-        target_ai_count=payload.target_ai_count or limits["discovery_target_ai"],
-        target_academic_count=payload.target_academic_count or limits["discovery_target_academic"],
+        target_ai_count=targets.get("ai", runtime.get("discovery_target_ai")),
+        target_academic_count=targets.get("academic", runtime.get("discovery_target_academic")),
+        category_targets=targets,
     )
     repo.add(cycle)
     repo.db.commit()

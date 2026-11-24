@@ -1,5 +1,6 @@
 export type Channel = "telegram" | "instagram_reels" | "blog" | "youtube";
-export type CategorySlug = "ai" | "academic";
+export type CategorySlug = string;
+export type ContentProfile = "ai" | "academic";
 
 export interface Page<T> {
   items: T[];
@@ -13,6 +14,7 @@ export interface Category {
   name: string;
   slug: string;
   description: string | null;
+  content_profile: ContentProfile;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -61,6 +63,7 @@ export interface Cycle {
   status: string;
   target_ai_count: number;
   target_academic_count: number;
+  category_targets: Record<string, number>;
   started_at: string | null;
   completed_at: string | null;
   error_message: string | null;
@@ -289,6 +292,7 @@ export interface ContentPackage {
   topic_id: string;
   topic_title: string;
   category_slug: string;
+  category_name: string;
   research_brief_id: string | null;
   research_brief_version: number | null;
   status: string;
@@ -735,6 +739,7 @@ export interface ImageProviderConfig {
   base_url: string;
   model_name: string;
   api_key_env_var: string;
+  extra_settings: Record<string, unknown>;
   is_active: boolean;
   created_at: string;
 }
@@ -745,6 +750,7 @@ export interface ImageProviderConfigCreateInput {
   base_url: string;
   model_name: string;
   api_key_env_var: string;
+  extra_settings: Record<string, unknown>;
   is_active: boolean;
 }
 
@@ -901,7 +907,8 @@ export interface LLMUsagePage {
 
 export interface UserAccount {
   id: string;
-  email: string;
+  username: string;
+  email: string | null;
   full_name: string | null;
   role: string;
   is_active: boolean;

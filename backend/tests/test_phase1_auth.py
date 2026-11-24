@@ -7,15 +7,11 @@ Auth is disabled by default (dev/test). When enabled, unauthenticated calls get
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
-from sqlalchemy import select
 
 from app.core.config import Settings, get_settings
 from app.models.enums import UserRole
 from app.services.auth import AuthService, hash_password, verify_password
-
 
 # ---------------------------------------------------------------- unit level
 
@@ -32,12 +28,14 @@ def test_token_round_trip_and_tamper_detection(db) -> None:
     settings = Settings(environment="test", auth_secret_key="unit-test-signing-key")
     service = AuthService(db, settings)
     user = service.register(
+        username="editor.test",
         email="editor@example.com",
         password="a-long-secure-password",
         role=UserRole.EDITOR.value,
     )
     token = service.issue_token(user)
     principal = service.verify_token(token)
+    assert principal.username == "editor.test"
     assert principal.email == "editor@example.com"
     assert principal.role == UserRole.EDITOR.value
 
@@ -85,17 +83,27 @@ def auth_client(db, monkeypatch):
 
     with SessionLocal() as db:
         service = AuthService(db)
-        service.register(email="admin@example.com", password="admin-password-123", role=UserRole.ADMIN.value)
-        service.register(email="viewer@example.com", password="viewer-password-123", role=UserRole.VIEWER.value)
+        service.register(
+            username="admin",
+            email="admin@example.com",
+            password="admin-password-123",
+            role=UserRole.ADMIN.value,
+        )
+        service.register(
+            username="viewer",
+            email="viewer@example.com",
+            password="viewer-password-123",
+            role=UserRole.VIEWER.value,
+        )
 
     with TestClient(app) as test_client:
         admin_token = test_client.post(
             "/api/v1/auth/login",
-            json={"email": "admin@example.com", "password": "admin-password-123"},
+            json={"username": "admin", "password": "admin-password-123"},
         ).json()["access_token"]
         viewer_token = test_client.post(
             "/api/v1/auth/login",
-            json={"email": "viewer@example.com", "password": "viewer-password-123"},
+            json={"username": "viewer", "password": "viewer-password-123"},
         ).json()["access_token"]
         yield test_client, admin_token, viewer_token
 
@@ -145,8 +153,8 @@ def test_admin_can_administrate(auth_client) -> None:
 def test_login_rejects_wrong_password(db, monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
-    from app.main import app
     from app.db.session import SessionLocal
+    from app.main import app
 
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("AUTH_SECRET_KEY", "test-signing-key-not-for-production")
@@ -154,6 +162,7 @@ def test_login_rejects_wrong_password(db, monkeypatch) -> None:
     try:
         with SessionLocal() as db:
             AuthService(db).register(
+                username="login.user",
                 email="login@example.com",
                 password="correct-horse-battery",
                 role=UserRole.EDITOR.value,
@@ -161,15 +170,16 @@ def test_login_rejects_wrong_password(db, monkeypatch) -> None:
         with TestClient(app) as client:
             bad = client.post(
                 "/api/v1/auth/login",
-                json={"email": "login@example.com", "password": "wrong-password"},
+                json={"username": "login.user", "password": "wrong-password"},
             )
             assert bad.status_code == 401
             good = client.post(
                 "/api/v1/auth/login",
-                json={"email": "login@example.com", "password": "correct-horse-battery"},
+                json={"username": "login.user", "password": "correct-horse-battery"},
             )
             assert good.status_code == 200
             assert good.json()["role"] == UserRole.EDITOR.value
+            assert good.json()["username"] == "login.user"
     finally:
         get_settings.cache_clear()
 

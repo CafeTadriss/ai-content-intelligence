@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.catalog import Category, Course, Keyword
+from app.models.intelligence import User
 from app.models.sources import CategoryDiscoverySetting
 from app.repositories.catalog import CategoryRepository, CourseRepository, KeywordRepository
 from app.repositories.sources import DiscoverySettingRepository
@@ -62,6 +63,7 @@ def seed_catalog(db: Session) -> SeedStats:
                 name=category_seed["name"],
                 slug=category_seed["slug"],
                 description=category_seed["description"],
+                content_profile=category_seed["content_profile"],
                 is_active=True,
             )
             categories.add(category)
@@ -144,21 +146,78 @@ def seed_catalog(db: Session) -> SeedStats:
     return stats
 
 
+def seed_default_admin(db: Session) -> dict[str, object]:
+    """Create the documented bootstrap super-admin account (idempotent).
+
+    The product mandate requires an initial super-admin that can sign in
+    immediately, so this account is created with ``username=admin`` /
+    ``password=admin`` unless overridden by:
+
+    * ``AUTH_DEFAULT_ADMIN_USERNAME`` (default ``admin``)
+    * ``AUTH_DEFAULT_ADMIN_PASSWORD`` (default ``admin``)
+
+    It is created only when no account with that username exists; existing
+    accounts are never modified. The password policy is intentionally bypassed
+    for this single documented bootstrap credential (the env override can point
+    to a strong secret). Operators should change it after first deployment —
+    the super admin can reset any credential from the user-management screen.
+    """
+    import os
+
+    from app.core.config import get_settings
+    from app.models.enums import UserRole
+    from app.services.auth import AuthService, hash_password, normalize_username
+
+    settings = get_settings()
+    username = normalize_username(
+        os.environ.get("AUTH_DEFAULT_ADMIN_USERNAME") or settings.auth_default_admin_username
+    )
+    password = os.environ.get("AUTH_DEFAULT_ADMIN_PASSWORD") or settings.auth_default_admin_password.get_secret_value()
+    if not username:
+        return {"seed_default_admin": "skipped"}
+
+    service = AuthService(db)
+    existing = service.get_by_username(username)
+    if existing is not None:
+        return {"seed_default_admin": "exists", "username": existing.username}
+
+    user = User(
+        username=username,
+        email=None,
+        password_hash=hash_password(password),
+        full_name="مدیر ارشد سیستم",
+        role=UserRole.ADMIN.value,
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    db.flush()
+    service.audit.add(
+        event_type="user_registered",
+        entity_type="user",
+        entity_id=user.id,
+        actor="seed",
+        details={"username": username, "role": UserRole.ADMIN.value, "bootstrap": True},
+    )
+    db.commit()
+    return {"seed_default_admin": "created", "username": username}
+
+
 def seed_initial_users(db: Session) -> dict[str, object]:
-    """Seed the three initial accounts from the environment (never from code).
+    """Seed the optional initial accounts from the environment.
 
-    Requires ``AUTH_SEED_INITIAL_USERS=true`` and the matching env pairs:
+    Requires ``AUTH_SEED_INITIAL_USERS=true`` and the matching env pairs. Each
+    pair accepts ``*_USERNAME`` (preferred) or ``*_EMAIL`` (derived username):
 
-    * ``AUTH_BOOTSTRAP_ADMIN_EMAIL`` / ``AUTH_BOOTSTRAP_ADMIN_PASSWORD``
+    * ``AUTH_BOOTSTRAP_ADMIN_USERNAME`` / ``AUTH_BOOTSTRAP_ADMIN_PASSWORD``
       → super admin (role ``admin``, unrestricted).
-    * ``AUTH_SEED_AI_MANAGER_EMAIL`` / ``AUTH_SEED_AI_MANAGER_PASSWORD``
+    * ``AUTH_SEED_AI_MANAGER_USERNAME`` / ``AUTH_SEED_AI_MANAGER_PASSWORD``
       → editor scoped to the ``ai`` category.
-    * ``AUTH_SEED_ACADEMIC_MANAGER_EMAIL`` / ``AUTH_SEED_ACADEMIC_MANAGER_PASSWORD``
+    * ``AUTH_SEED_ACADEMIC_MANAGER_USERNAME`` / ``AUTH_SEED_ACADEMIC_MANAGER_PASSWORD``
       → editor scoped to the ``academic`` category.
 
-    Seeded accounts start with ``must_change_password=True``. Idempotent:
-    existing users are never modified. Missing pairs are skipped with a log
-    line; nothing is invented.
+    Idempotent: existing usernames are never modified. Missing pairs are skipped
+    with a log line; nothing is invented.
     """
     import os
 
@@ -170,13 +229,15 @@ def seed_initial_users(db: Session) -> dict[str, object]:
         return {"seed_initial_users": "skipped"}
 
     def _pair(prefix: str) -> tuple[str, str] | None:
+        identity = (os.environ.get(f"{prefix}_USERNAME") or "").strip()
         email = (os.environ.get(f"{prefix}_EMAIL") or "").strip()
+        identity = identity or email
         password_var = f"{prefix}_PASSWORD"
         password = os.environ.get(password_var) or ""
-        if not email or not password:
+        if not identity or not password:
             logger.info("initial_user_seed_missing_env", extra={"extra_fields": {"prefix": prefix}})
             return None
-        return email, password
+        return identity, password
 
     created: list[str] = []
     skipped: list[str] = []
@@ -202,20 +263,22 @@ def seed_initial_users(db: Session) -> dict[str, object]:
             )
         )
 
-    for email, password, role, category_ids, full_name in accounts:
-        if service.get_by_email(email) is not None:
-            skipped.append(email)
+    for identity, password, role, category_ids, full_name in accounts:
+        username = identity.split("@", 1)[0] if "@" in identity else identity
+        if service.get_by_username(username) is not None:
+            skipped.append(username)
             continue
         service.register(
-            email=email,
+            username=username,
+            email=identity if "@" in identity else None,
             password=password,
             role=role,
             full_name=full_name,
             actor="seed",
             category_ids=category_ids,
-            must_change_password=True,
+            must_change_password=False,
         )
-        created.append(email)
+        created.append(username)
 
     return {"seed_initial_users": "ok", "created": created, "skipped_existing": skipped}
 
@@ -238,6 +301,9 @@ def seed_all(db: Session) -> SeedStats:
     users_stats = seed_initial_users(db)
     stats.details.update({key: str(value) for key, value in users_stats.items()})
 
+    default_admin = seed_default_admin(db)
+    stats.details.update({key: str(value) for key, value in default_admin.items()})
+
     return stats
 
 
@@ -246,4 +312,4 @@ def run_seed() -> SeedStats:
         return seed_all(db)
 
 
-__all__ = ["SeedStats", "run_seed", "seed_all", "seed_catalog", "seed_initial_users"]
+__all__ = ["SeedStats", "run_seed", "seed_all", "seed_catalog", "seed_default_admin", "seed_initial_users"]

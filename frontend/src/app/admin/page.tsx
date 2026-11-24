@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { useToast } from "@/components/toast";
 import {
   Badge,
   Card,
@@ -380,14 +381,13 @@ function UsersTab() {
   const categories = useResource<Category[]>("admin:users:categories", () => apiGet<Category[]>("/categories"));
   const [selected, setSelected] = useState<UserAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { push } = useToast();
 
   const categoryName = new Map((categories.data ?? []).map((category) => [category.id, category.name]));
 
   return (
     <>
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
-      {notice ? <InlineAlert tone="success" title="انجام شد">{notice}</InlineAlert> : null}
 
       <SectionCard
         title="کاربران سیستم"
@@ -415,8 +415,11 @@ function UsersTab() {
                   {users.data.map((account) => (
                     <tr key={account.id}>
                       <td>
-                        <strong>{account.full_name || account.email}</strong>
-                        <p className="muted tiny" dir="ltr">{account.email}</p>
+                        <strong>{account.full_name || account.username}</strong>
+                        <p className="muted tiny" dir="ltr">@{account.username}</p>
+                        {account.email ? (
+                          <p className="muted tiny" dir="ltr">{account.email}</p>
+                        ) : null}
                       </td>
                       <td>
                         <Badge tone={account.role === "admin" ? "violet" : account.role === "editor" ? "sky" : "neutral"}>
@@ -436,9 +439,6 @@ function UsersTab() {
                         <Badge tone={account.is_active ? "green" : "red"}>
                           {account.is_active ? "فعال" : "غیرفعال"}
                         </Badge>
-                        {account.must_change_password ? (
-                          <Badge tone="amber">تغییر رمز الزامی</Badge>
-                        ) : null}
                       </td>
                       <td className="tiny">{faDate(account.last_login_at)}</td>
                       <td>
@@ -448,7 +448,6 @@ function UsersTab() {
                           onClick={() => {
                             setSelected(account);
                             setError(null);
-                            setNotice(null);
                           }}
                         >
                           ویرایش
@@ -467,13 +466,12 @@ function UsersTab() {
         <CreateUserForm
           categories={categories.data ?? []}
           onCreated={(message) => {
-            setNotice(message);
+            push({ title: "کاربر ساخته شد", description: message, tone: "success" });
             setError(null);
             users.reload();
           }}
           onError={(message) => {
             setError(message);
-            setNotice(null);
           }}
         />
         {selected ? (
@@ -483,14 +481,13 @@ function UsersTab() {
             categories={categories.data ?? []}
             onClose={() => setSelected(null)}
             onSaved={(message) => {
-              setNotice(message);
+              push({ title: "حساب به‌روزرسانی شد", description: message, tone: "success" });
               setError(null);
               setSelected(null);
               users.reload();
             }}
             onError={(message) => {
               setError(message);
-              setNotice(null);
             }}
           />
         ) : (
@@ -515,6 +512,7 @@ function CreateUserForm({
   onCreated: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
@@ -527,13 +525,15 @@ function CreateUserForm({
     setBusy(true);
     try {
       await apiPost<UserAccount>("/auth/users", {
-        email: email.trim(),
+        username: username.trim().toLowerCase(),
+        email: email.trim() || null,
         password,
         role,
         full_name: fullName.trim() || null,
         category_ids: role === "admin" ? [] : categoryIds,
       });
-      onCreated(`کاربر ${email.trim()} ساخته شد؛ در اولین ورود باید رمز را تغییر دهد.`);
+      onCreated(`کاربر «${username.trim().toLowerCase()}» ساخته شد.`);
+      setUsername("");
       setEmail("");
       setFullName("");
       setPassword("");
@@ -546,15 +546,27 @@ function CreateUserForm({
   }
 
   return (
-    <SectionCard title="ساخت کاربر تازه" description="کاربر جدید در اولین ورود ملزم به تغییر رمز است">
+    <SectionCard title="ساخت کاربر تازه" description="نام کاربری و رمز عبور فقط توسط مدیر ارشد تعیین می‌شود">
       <form className="stack" onSubmit={submit}>
-        <Field label="ایمیل">
-          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required dir="ltr" />
+        <Field label="نام کاربری" hint="۳ تا ۱۵۰ نویسه؛ حروف کوچک انگلیسی، رقم، نقطه، خط تیره">
+          <input
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            required
+            minLength={3}
+            maxLength={150}
+            pattern="[a-z0-9][a-z0-9._\-]{2,149}"
+            placeholder="content.manager"
+            dir="ltr"
+          />
+        </Field>
+        <Field label="ایمیل (اختیاری)" hint="فقط برای تماس؛ ورود با نام کاربری است">
+          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} dir="ltr" />
         </Field>
         <Field label="نام و نام خانوادگی">
           <input value={fullName} onChange={(event) => setFullName(event.target.value)} />
         </Field>
-        <Field label="رمز عبور موقت" hint="حداقل ۱۰ کاراکتر؛ کاربر بعداً تغییر می‌دهد">
+        <Field label="رمز عبور" hint="حداقل ۱۰ کاراکتر؛ بعداً از همین صفحه قابل بازنشانی است">
           <input
             type="password"
             value={password}
@@ -599,6 +611,7 @@ function EditUserForm({
   onSaved: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const [username, setUsername] = useState(account.username);
   const [role, setRole] = useState(account.role);
   const [isActive, setIsActive] = useState(account.is_active);
   const [fullName, setFullName] = useState(account.full_name ?? "");
@@ -611,13 +624,14 @@ function EditUserForm({
     setBusy(true);
     try {
       await apiPatch<UserAccount>(`/auth/users/${account.id}`, {
+        username: username.trim().toLowerCase(),
         role,
         is_active: isActive,
         full_name: fullName.trim() || null,
         category_ids: role === "admin" ? [] : categoryIds,
         new_password: newPassword.trim() || undefined,
       });
-      onSaved(`حساب ${account.email} به‌روزرسانی شد.`);
+      onSaved(`حساب «${username.trim().toLowerCase()}» به‌روزرسانی شد.`);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {
@@ -628,7 +642,7 @@ function EditUserForm({
   return (
     <SectionCard
       title="ویرایش کاربر"
-      description={account.email}
+      description={`@${account.username}`}
       action={
         <button type="button" className="button button-ghost button-small" onClick={onClose}>
           بستن
@@ -636,6 +650,17 @@ function EditUserForm({
       }
     >
       <form className="stack" onSubmit={submit}>
+        <Field label="نام کاربری">
+          <input
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            required
+            minLength={3}
+            maxLength={150}
+            pattern="[a-z0-9][a-z0-9._\-]{2,149}"
+            dir="ltr"
+          />
+        </Field>
         <Field label="نام و نام خانوادگی">
           <input value={fullName} onChange={(event) => setFullName(event.target.value)} />
         </Field>

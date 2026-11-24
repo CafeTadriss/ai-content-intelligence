@@ -138,6 +138,7 @@ class RevisionService:
         writer = build_writer(
             channel=channel,
             category_slug=category_slug,
+            content_profile=category.content_profile if category else None,
             llm_provider=self._llm_provider(),
             settings=self.settings,
         )

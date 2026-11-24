@@ -648,11 +648,14 @@ def test_job_cancel_and_retry_via_api(
     assert retried.json()["status"] == "pending"
 
 
-def test_send_now_by_scoped_editor(
+def test_send_now_is_admin_only(
     rbac_client, approved_telegram_item, policy, fake_telegram
 ) -> None:
-    """Editors may send (require_reviewer admits editor+reviewer); foreign
-    category managers may not touch the job at all."""
+    """Publishing mutations are admin-only; editors get a read-only view.
+
+    Category scope still applies to admins, but only the super admin may push a
+    message to the channel.
+    """
 
     client, tokens, _ = rbac_client
     job_id = client.post(
@@ -668,10 +671,17 @@ def test_send_now_by_scoped_editor(
     )
     assert foreign.status_code == 403
 
-    allowed = client.post(
+    editor = client.post(
         f"/api/v1/publishing/jobs/{job_id}/send-now",
         json={"actor": "ai-manager"},
         headers=_headers(tokens["ai"]),
+    )
+    assert editor.status_code == 403
+
+    allowed = client.post(
+        f"/api/v1/publishing/jobs/{job_id}/send-now",
+        json={"actor": "admin"},
+        headers=_headers(tokens["admin"]),
     )
     assert allowed.status_code == 200
     assert allowed.json()["status"] == "sent"

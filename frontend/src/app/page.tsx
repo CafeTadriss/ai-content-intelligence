@@ -59,9 +59,9 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
   const discoveryTotal = pipeline.discovery_total;
   const contentTotal = Object.values(data.content_totals).reduce((sum, value) => sum + value, 0);
   const approvalExpected = Object.values(pipeline.approval_expected).reduce((sum, value) => sum + value, 0);
-  const reelsTotal = (pipeline.reels.ai ?? 0) + (pipeline.reels.academic ?? 0);
+  const reelsTotal = Object.values(pipeline.reels).reduce((sum, value) => sum + value, 0);
   const reelsExpected = Object.values(pipeline.reels_expected).reduce((sum, value) => sum + value, 0);
-  const longTotal = (pipeline.long_form.ai ?? 0) + (pipeline.long_form.academic ?? 0);
+  const longTotal = Object.values(pipeline.long_form).reduce((sum, value) => sum + value, 0);
   const longExpected = Object.values(pipeline.long_form_expected).reduce((sum, value) => sum + value, 0);
   const contentExpected = Object.values(data.content_by_channel).reduce(
     (sum, bucket) => sum + (bucket?.expected ?? 0),
@@ -95,21 +95,21 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
         <StatCard
           label="موضوعات تأییدشده"
           value={faNumber(approvedTotal)}
-          hint={`${faNumber(pipeline.approval_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.approval_expected.academic ?? 0)} آکادمیک`}
+          hint={`هدف مجموع ${faNumber(approvalExpected)} موضوع تأییدشده`}
           tone="green"
           progress={{ current: approvedTotal, total: approvalExpected }}
         />
         <StatCard
           label="انتخاب ریلز"
           value={faNumber(reelsTotal)}
-          hint={`${faNumber(pipeline.reels_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.reels_expected.academic ?? 0)} آکادمیک`}
+          hint={`هدف مجموع ${faNumber(reelsExpected)} ریلز`}
           tone="amber"
           progress={{ current: reelsTotal, total: reelsExpected }}
         />
         <StatCard
           label="انتخاب بلندمدت"
           value={faNumber(longTotal)}
-          hint={`${faNumber(pipeline.long_form_expected.ai ?? 0)} هوش مصنوعی + ${faNumber(pipeline.long_form_expected.academic ?? 0)} آکادمیک`}
+          hint={`هدف مجموع ${faNumber(longExpected)} محتوای بلند`}
           tone="amber"
           progress={{ current: longTotal, total: longExpected }}
         />

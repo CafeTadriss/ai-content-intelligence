@@ -77,14 +77,18 @@ export default function KeywordsPage() {
     }
   }
 
-  const aiCount = (keywords.data?.items ?? []).filter((item) => categoryById.get(item.category_id)?.slug === "ai").length;
-  const academicCount = (keywords.data?.items ?? []).filter((item) => categoryById.get(item.category_id)?.slug === "academic").length;
+  const keywordCounts = (keywords.data?.items ?? []).reduce<Record<string, number>>((counts, item) => {
+    const slug = categoryById.get(item.category_id)?.slug ?? "unknown";
+    counts[slug] = (counts[slug] ?? 0) + 1;
+    return counts;
+  }, {});
+  const keywordCategories = categories.data ?? [];
 
   return (
     <>
       <PageHeader
         title="مدیریت کلیدواژه‌ها"
-        subtitle="کلیدواژه‌های جست‌وجوی کشف موضوع؛ ۳۱ کلیدواژه هوش مصنوعی و ۲۷ کلیدواژه آکادمیک به‌صورت اولیه seed می‌شوند."
+        subtitle="کلیدواژه‌های جست‌وجوی کشف موضوع برای هر دسته؛ دسته‌های تازه کلیدواژه‌های خودشان را دارند و در چرخه بعدی شرکت می‌کنند."
       />
 
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
@@ -117,14 +121,12 @@ export default function KeywordsPage() {
 
         <SectionCard title="خلاصه" description="توزیع کلیدواژه‌ها در نتیجه فیلتر فعلی">
           <div className="stat-grid stat-grid-2">
-            <div className="stat-card tone-violet">
-              <p className="stat-label">هوش مصنوعی</p>
-              <p className="stat-value">{faNumber(aiCount)}</p>
-            </div>
-            <div className="stat-card tone-green">
-              <p className="stat-label">آکادمیک</p>
-              <p className="stat-value">{faNumber(academicCount)}</p>
-            </div>
+            {keywordCategories.map((category, index) => (
+              <div className={`stat-card ${index % 2 === 0 ? "tone-violet" : "tone-green"}`} key={category.id}>
+                <p className="stat-label">{category.name}</p>
+                <p className="stat-value">{faNumber(keywordCounts[category.slug] ?? 0)}</p>
+              </div>
+            ))}
           </div>
           <p className="muted small">
             کل نتیجه: {faNumber(keywords.data?.total ?? 0)} کلیدواژه. کلیدواژه‌های غیرفعال در کشف بعدی استفاده نمی‌شوند.

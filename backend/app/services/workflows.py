@@ -126,9 +126,10 @@ class WorkflowService:
         # the limits apply to cycles that were created before they were edited,
         # without overwriting a cycle that has already produced topics.
         if cycle.status == DiscoveryCycleStatus.PENDING.value and not self.topics.list_for_cycle(cycle_id):
-            limits = RuntimeSettingsService(self.db).get_limits()
-            cycle.target_ai_count = limits["discovery_target_ai"]
-            cycle.target_academic_count = limits["discovery_target_academic"]
+            targets = RuntimeSettingsService(self.db).discovery_targets()
+            cycle.category_targets = targets
+            cycle.target_ai_count = targets.get("ai", cycle.target_ai_count)
+            cycle.target_academic_count = targets.get("academic", cycle.target_academic_count)
 
         workflow = WorkflowRun(
             workflow_type=WorkflowType.DISCOVERY.value,
@@ -136,6 +137,7 @@ class WorkflowService:
             status=WorkflowStatus.PENDING.value,
             progress=0,
             extra_metadata={
+                "targets": dict(cycle.category_targets or {}),
                 "target_ai": cycle.target_ai_count,
                 "target_academic": cycle.target_academic_count,
             },

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, SectionCard } from "@/components/ui";
 import { apiGet, apiPatch, apiPost, errorMessage } from "@/lib/api";
 import { faDate } from "@/lib/format";
-import type { Category } from "@/lib/types";
+import type { Category, ContentProfile } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 export default function CategoriesPage() {
@@ -13,6 +13,7 @@ export default function CategoriesPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
+  const [contentProfile, setContentProfile] = useState<ContentProfile>("academic");
   const [editing, setEditing] = useState<Category | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +28,14 @@ export default function CategoriesPage() {
         name: name.trim(),
         slug: slug.trim(),
         description: description.trim() || null,
+        content_profile: contentProfile,
         is_active: true,
       });
       setNotice("دسته‌بندی ساخته شد.");
       setName("");
       setSlug("");
       setDescription("");
+      setContentProfile("academic");
       categories.reload();
     } catch (caught) {
       setError(errorMessage(caught));
@@ -41,7 +44,10 @@ export default function CategoriesPage() {
     }
   }
 
-  async function update(category: Category, patch: Partial<Pick<Category, "name" | "description" | "is_active">>) {
+  async function update(
+    category: Category,
+    patch: Partial<Pick<Category, "name" | "description" | "content_profile" | "is_active">>,
+  ) {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -61,7 +67,7 @@ export default function CategoriesPage() {
     <>
       <PageHeader
         title="دسته‌بندی‌ها"
-        subtitle="دو دسته اصلی سیستم: هوش مصنوعی و آکادمیک. تغییر نام یا فعال‌بودن روی چرخه‌های بعدی اثر می‌گذارد."
+        subtitle="دسته‌ها قابل افزودن هستند؛ هر دسته یکی از پروفایل‌های محتوایی هوش مصنوعی یا آکادمیک را برای نوشتن، امتیازدهی و کنترل کیفیت به ارث می‌برد."
       />
 
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
@@ -78,15 +84,25 @@ export default function CategoriesPage() {
           <Field label="توضیح">
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} />
           </Field>
+          <Field label="پروفایل محتوایی" hint="نویسنده، قواعد امتیازدهی و کنترل کیفیت از این پروفایل استفاده می‌کنند.">
+            <select
+              value={contentProfile}
+              onChange={(event) => setContentProfile(event.target.value as ContentProfile)}
+            >
+              <option value="academic">آکادمیک (مطالعه و آموزش)</option>
+              <option value="ai">هوش مصنوعی (فناوری و کاربرد)</option>
+            </select>
+          </Field>
           <button type="button" className="button" onClick={create} disabled={busy || !name.trim() || !slug.trim()}>
             ساخت دسته
           </button>
         </SectionCard>
 
-        <SectionCard title="راهنما" description="چرا دو دسته؟">
+        <SectionCard title="راهنما" description="دسته‌های قابل توسعه">
           <p className="muted">
-            هدف هفتگی از دو دسته هوش مصنوعی و آکادمیک تشکیل می‌شود و تعداد هر دسته در تنظیمات نویسنده قابل تغییر است.
-            هر دسته کلیدواژه‌ها، دوره‌ها و بریف‌های پژوهشی خودش را دارد و نویسنده تلگرام برای هر دسته جداگانه تولید می‌کند.
+            هر دسته فعال با هدف پیش‌فرض در چرخه بعدی شرکت می‌کند و می‌توانید اهداف پیش‌فرض دسته‌های تازه را در تنظیمات
+            تغییر دهید. کلیدواژه‌ها، دوره‌ها و بریف‌های پژوهشی مخصوص هر دسته‌اند و پروفایل محتوایی تعیین می‌کند کدام
+            نویسنده و قواعد کیفیت روی آن اجرا شود.
           </p>
           <div className="inline-stats">
             <span>دسته‌های فعال: {categories.data?.filter((item) => item.is_active).length ?? 0}</span>
@@ -107,7 +123,12 @@ export default function CategoriesPage() {
                   <h3>{category.name}</h3>
                   <span className="mono tiny">{category.slug}</span>
                 </div>
-                <Badge tone={category.is_active ? "green" : "neutral"}>{category.is_active ? "فعال" : "غیرفعال"}</Badge>
+                <div className="button-row">
+                  <Badge tone={category.content_profile === "ai" ? "violet" : "green"}>
+                    {category.content_profile === "ai" ? "پروفایل هوش مصنوعی" : "پروفایل آکادمیک"}
+                  </Badge>
+                  <Badge tone={category.is_active ? "green" : "neutral"}>{category.is_active ? "فعال" : "غیرفعال"}</Badge>
+                </div>
               </div>
               {editing?.id === category.id ? (
                 <div className="stack">
@@ -121,8 +142,30 @@ export default function CategoriesPage() {
                       rows={3}
                     />
                   </Field>
+                  <Field label="پروفایل محتوایی">
+                    <select
+                      value={editing.content_profile}
+                      onChange={(event) =>
+                        setEditing({ ...editing, content_profile: event.target.value as ContentProfile })
+                      }
+                    >
+                      <option value="academic">آکادمیک</option>
+                      <option value="ai">هوش مصنوعی</option>
+                    </select>
+                  </Field>
                   <div className="button-row">
-                    <button type="button" className="button button-small" onClick={() => update(category, { name: editing.name, description: editing.description })} disabled={busy}>
+                    <button
+                      type="button"
+                      className="button button-small"
+                      onClick={() =>
+                        update(category, {
+                          name: editing.name,
+                          description: editing.description,
+                          content_profile: editing.content_profile,
+                        })
+                      }
+                      disabled={busy}
+                    >
                       ذخیره
                     </button>
                     <button type="button" className="button button-small button-ghost" onClick={() => setEditing(null)}>

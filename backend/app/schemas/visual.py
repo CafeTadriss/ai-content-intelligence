@@ -81,6 +81,9 @@ class ImageProviderConfigCreate(BaseModel):
     base_url: str = Field(default="", max_length=1024)
     model_name: str = Field(default="", max_length=255)
     api_key_env_var: str = Field(default="", max_length=120)
+    # Provider-specific, non-secret options (``size_map``, OpenRouter
+    # ``referrer``/``title``). API keys are never accepted or stored here.
+    extra_settings: dict[str, Any] = Field(default_factory=dict)
     is_active: bool = False
 
 
@@ -88,6 +91,7 @@ class ImageProviderConfigUpdate(BaseModel):
     base_url: str | None = Field(default=None, max_length=1024)
     model_name: str | None = Field(default=None, max_length=255)
     api_key_env_var: str | None = Field(default=None, max_length=120)
+    extra_settings: dict[str, Any] | None = None
     is_active: bool | None = None
 
 
@@ -99,6 +103,7 @@ class ImageProviderConfigRead(BaseModel):
     model_name: str
     # Name of the env var holding the key. The key itself never leaves the env.
     api_key_env_var: str
+    extra_settings: dict[str, Any] = Field(default_factory=dict)
     is_active: bool
     created_at: datetime
 

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
 
 from app.models.content import ContentItem
-from app.models.intelligence import ContentRevision
 from app.services.revision import RevisionService
 
 

@@ -245,7 +245,7 @@ export default function ContentPackagesPage() {
                 <Card key={pkg.id} className="package-card">
                   <div className="package-head">
                     <div>
-                      <Badge tone={pkg.category_slug === "ai" ? "violet" : "green"}>{pkg.category_slug === "ai" ? "هوش مصنوعی" : "آکادمیک"}</Badge>
+                      <Badge tone={pkg.category_slug === "ai" ? "violet" : "green"}>{pkg.category_name}</Badge>
                       <h3>{pkg.topic_title}</h3>
                     </div>
                     <Badge tone={statusTone(pkg.status)}>{labelOf(STATUS_LABELS, pkg.status)}</Badge>
@@ -300,7 +300,7 @@ export default function ContentPackagesPage() {
                         </td>
                         <td className="small">{item.topic_title}</td>
                         <td><Badge tone={channelToneFor(item.channel)}>{CHANNEL_LABELS[item.channel]}</Badge></td>
-                        <td className="small">{item.category_slug === "ai" ? "هوش مصنوعی" : "آکادمیک"}</td>
+                        <td className="small">{item.category_name}</td>
                         <td><Badge tone={statusTone(item.status)}>{labelOf(STATUS_LABELS, item.status)}</Badge></td>
                         <td>
                           {item.latest_quality ? (

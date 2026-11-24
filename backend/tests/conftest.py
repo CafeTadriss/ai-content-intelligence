@@ -20,6 +20,9 @@ os.environ.setdefault(
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("LLM_PROVIDER", "mock")
 os.environ.setdefault("LOG_JSON", "false")
+# The developer .env enables auth for the running stack; the suite must start
+# from the documented default and opt in per test via monkeypatch.
+os.environ["AUTH_ENABLED"] = "false"
 os.environ.setdefault("DISCOVERY_REQUEST_DELAY_SECONDS", "0")
 # The repo-root .env may carry a real YOUTUBE_API_KEY for manual live runs.
 # The suite must never call the network, and a process-env value beats the
@@ -27,6 +30,7 @@ os.environ.setdefault("DISCOVERY_REQUEST_DELAY_SECONDS", "0")
 # the image-provider variables (IMAGE_*), whose presence would otherwise turn
 # the "no provider configured" tests into real HTTP calls.
 os.environ["YOUTUBE_API_KEY"] = ""
+os.environ["IMAGE_PROVIDER_TYPE"] = "openai_images"
 os.environ["IMAGE_API_KEY"] = ""
 os.environ["IMAGE_PROVIDER_BASE_URL"] = ""
 os.environ["IMAGE_MODEL_NAME"] = ""
@@ -55,7 +59,10 @@ get_settings.cache_clear()
 
 SECRET = "test-signing-key-not-for-production"
 
-ADMIN_EMAIL = "admin@example.com"
+ADMIN_USERNAME = "admin.user"
+AI_USERNAME = "ai.manager"
+ACADEMIC_USERNAME = "academic.manager"
+ADMIN_EMAIL = "admin.user@example.com"
 AI_EMAIL = "ai.manager@example.com"
 ACADEMIC_EMAIL = "academic.manager@example.com"
 ADMIN_PASSWORD = "admin-password-123"
@@ -63,8 +70,8 @@ AI_PASSWORD = "ai-manager-password-123"
 ACADEMIC_PASSWORD = "academic-manager-password-123"
 
 
-def _login(client: TestClient, email: str, password: str) -> str:
-    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+def _login(client: TestClient, username: str, password: str) -> str:
+    response = client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return response.json()["access_token"]
 
@@ -87,8 +94,15 @@ def rbac_client(db, seeded, monkeypatch) -> Iterator[tuple[TestClient, dict[str,
         categories = {category.slug: category for category in session.scalars(select(Category)).all()}
         assert "ai" in categories and "academic" in categories
         service = AuthService(session)
-        service.register(email=ADMIN_EMAIL, password=ADMIN_PASSWORD, role=UserRole.ADMIN.value, full_name="مدیر ارشد")
         service.register(
+            username=ADMIN_USERNAME,
+            email=ADMIN_EMAIL,
+            password=ADMIN_PASSWORD,
+            role=UserRole.ADMIN.value,
+            full_name="مدیر ارشد",
+        )
+        service.register(
+            username=AI_USERNAME,
             email=AI_EMAIL,
             password=AI_PASSWORD,
             role=UserRole.EDITOR.value,
@@ -96,6 +110,7 @@ def rbac_client(db, seeded, monkeypatch) -> Iterator[tuple[TestClient, dict[str,
             category_ids=[categories["ai"].id],
         )
         service.register(
+            username=ACADEMIC_USERNAME,
             email=ACADEMIC_EMAIL,
             password=ACADEMIC_PASSWORD,
             role=UserRole.EDITOR.value,
@@ -106,9 +121,9 @@ def rbac_client(db, seeded, monkeypatch) -> Iterator[tuple[TestClient, dict[str,
 
     with TestClient(app) as test_client:
         tokens = {
-            "admin": _login(test_client, ADMIN_EMAIL, ADMIN_PASSWORD),
-            "ai": _login(test_client, AI_EMAIL, AI_PASSWORD),
-            "academic": _login(test_client, ACADEMIC_EMAIL, ACADEMIC_PASSWORD),
+            "admin": _login(test_client, ADMIN_USERNAME, ADMIN_PASSWORD),
+            "ai": _login(test_client, AI_USERNAME, AI_PASSWORD),
+            "academic": _login(test_client, ACADEMIC_USERNAME, ACADEMIC_PASSWORD),
         }
         yield test_client, tokens, category_ids
 

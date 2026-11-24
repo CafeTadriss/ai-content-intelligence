@@ -22,8 +22,7 @@ from app.api.deps import (
     assert_topic_allowed,
     get_category_scope,
     get_db,
-    require_editor,
-    require_reviewer,
+    require_admin,
 )
 from app.core.errors import NotFoundError
 from app.models.catalog import Category
@@ -270,7 +269,7 @@ def upsert_policy(
     payload: PolicyUpsert,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_editor)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> PolicyRead:
     scope.assert_allowed(category_id)
     policy = service.upsert_policy(
@@ -322,7 +321,7 @@ def enqueue_item(
     payload: EnqueueRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_editor)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> JobRead:
     _assert_item_allowed(service, scope, item_id)
     job = service.enqueue(item_id, actor=payload.actor, scheduled_at=payload.scheduled_at)
@@ -365,7 +364,7 @@ def cancel_job(
     payload: CancelRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_editor)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> JobRead:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)
@@ -378,7 +377,7 @@ def retry_job(
     payload: ActorRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_editor)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> JobRead:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)
@@ -391,7 +390,7 @@ def send_now(
     payload: ActorRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_reviewer)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
 ) -> JobDetail:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)
@@ -402,7 +401,7 @@ def send_now(
 @router.post("/publishing/process-due")
 def process_due(
     service: ServiceDep,
-    _guard: Annotated[None, Depends(require_editor)] = None,
+    _guard: Annotated[None, Depends(require_admin)] = None,
     limit: int = Query(default=5, ge=1, le=50),
 ) -> dict:
     """Publish every due job now (the worker calls the same service method)."""

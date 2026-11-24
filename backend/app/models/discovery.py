@@ -33,8 +33,13 @@ class DiscoveryCycle(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "discovery_cycles"
 
     status: Mapped[str] = mapped_column(String(32), default=DiscoveryCycleStatus.PENDING.value, nullable=False)
+    # Kept for backwards compatibility and the legacy API fields; the
+    # authoritative per-category map for new cycles is ``category_targets``.
     target_ai_count: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
     target_academic_count: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    category_targets: Mapped[dict[str, int]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
@@ -45,6 +50,8 @@ class DiscoveryCycle(Base, UUIDPrimaryKeyMixin):
 
     @property
     def total_target(self) -> int:
+        if self.category_targets:
+            return sum(int(value) for value in self.category_targets.values())
         return self.target_ai_count + self.target_academic_count
 
 

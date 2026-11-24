@@ -73,6 +73,7 @@ class ContentPackageRead(BaseModel):
     topic_id: uuid.UUID
     topic_title: str
     category_slug: str
+    category_name: str = ""
     research_brief_id: uuid.UUID | None
     research_brief_version: int | None
     status: str

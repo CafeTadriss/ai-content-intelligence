@@ -3,6 +3,13 @@
 Resolves the active ``ImageProviderConfig`` row into a live provider. The API
 key is fetched from the environment variable referenced by the config — the
 database never stores the key itself.
+
+Supported provider types:
+
+* ``mock`` — deterministic local PNG, no network.
+* ``openai_images`` — any OpenAI-compatible ``/images/generations`` endpoint.
+* ``openrouter_images`` — OpenRouter's image-generation endpoint (defaults to
+  ``https://openrouter.ai/api/v1`` with an image model such as ``openrouter/auto``).
 """
 
 from __future__ import annotations
@@ -15,13 +22,17 @@ from app.models.intelligence import ImageProviderConfig
 from app.providers.images.base import ImageProvider, ImageProviderError
 from app.providers.images.mock import MockImageProvider
 from app.providers.images.openai_compatible import OpenAICompatibleImageProvider
+from app.providers.images.openrouter import OpenRouterImageProvider
+
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash-image"
 
 
 def build_image_provider(config: ImageProviderConfig, settings: Settings) -> ImageProvider:
     if config.provider_type == "mock":
         return MockImageProvider()
 
-    if config.provider_type != "openai_images":
+    if config.provider_type not in {"openai_images", "openrouter_images"}:
         raise BusinessRuleError(
             f"Unsupported image provider type '{config.provider_type}'.",
             details={"provider_type": config.provider_type},
@@ -36,12 +47,24 @@ def build_image_provider(config: ImageProviderConfig, settings: Settings) -> Ima
             details={"api_key_env_var": config.api_key_env_var},
         )
 
-    return OpenAICompatibleImageProvider(
-        base_url=config.base_url,
+    if config.provider_type == "openai_images":
+        return OpenAICompatibleImageProvider(
+            base_url=config.base_url,
+            api_key=api_key,
+            model=config.model_name,
+            settings=settings,
+            size_map=(config.extra_settings or {}).get("size_map"),
+        )
+
+    extra = config.extra_settings or {}
+    return OpenRouterImageProvider(
+        base_url=config.base_url or DEFAULT_OPENROUTER_BASE_URL,
         api_key=api_key,
-        model=config.model_name,
+        model=config.model_name or DEFAULT_OPENROUTER_MODEL,
         settings=settings,
-        size_map=(config.extra_settings or {}).get("size_map"),
+        size_map=extra.get("size_map"),
+        referrer=extra.get("referrer"),
+        title=extra.get("title"),
     )
 
 

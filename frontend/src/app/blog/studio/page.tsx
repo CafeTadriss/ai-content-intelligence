@@ -57,7 +57,7 @@ export default function BlogStudioPage() {
     apiGet<BlogCandidate[]>("/blog/studio/candidates"),
   );
 
-  const actor = user?.full_name || user?.email || "editor";
+  const actor = user?.username || user?.full_name || "editor";
   const canReview = !user || user.is_admin || user.role === "reviewer";
 
   function reloadAll() {

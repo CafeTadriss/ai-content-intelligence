@@ -275,6 +275,7 @@ def list_image_providers(service: ServiceDep) -> list[ImageProviderConfigRead]:
             base_url=config.base_url,
             model_name=config.model_name,
             api_key_env_var=config.api_key_env_var,
+            extra_settings=config.extra_settings or {},
             is_active=config.is_active,
             created_at=config.created_at,
         )
@@ -294,6 +295,7 @@ def create_image_provider(
         base_url=payload.base_url,
         model_name=payload.model_name,
         api_key_env_var=payload.api_key_env_var,
+        extra_settings=payload.extra_settings,
         is_active=payload.is_active,
     )
     return ImageProviderConfigRead(
@@ -303,6 +305,7 @@ def create_image_provider(
         base_url=config.base_url,
         model_name=config.model_name,
         api_key_env_var=config.api_key_env_var,
+        extra_settings=config.extra_settings or {},
         is_active=config.is_active,
         created_at=config.created_at,
     )
@@ -320,6 +323,7 @@ def update_image_provider(
         base_url=payload.base_url,
         model_name=payload.model_name,
         api_key_env_var=payload.api_key_env_var,
+        extra_settings=payload.extra_settings,
         is_active=payload.is_active,
     )
     return ImageProviderConfigRead(
@@ -329,6 +333,7 @@ def update_image_provider(
         base_url=config.base_url,
         model_name=config.model_name,
         api_key_env_var=config.api_key_env_var,
+        extra_settings=config.extra_settings or {},
         is_active=config.is_active,
         created_at=config.created_at,
     )

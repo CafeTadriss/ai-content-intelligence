@@ -6,11 +6,10 @@ to a bounded number of attempts, and execution mode is configuration.
 
 from __future__ import annotations
 
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.models.discovery import DiscoveryCycle
