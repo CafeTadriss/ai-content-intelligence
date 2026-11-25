@@ -77,7 +77,7 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 8 | No hard-coded counts; admin-editable | 🟡 12/16 keys exposed by `PUT /writer-config/limits` | `api/v1/writer_config.py` | 9 |
 | 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
 | 10 | Never call all providers automatically; record fallback reason | ✅ ordered chain, reason on each result | `providers/search/service.py` | 3 ✅ |
-| 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | 🟡 deep research exists; no cache/gap loop | `services/research.py` | 5 |
+| 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | ✅ planner + gap loop + cache-first | `services/research_planner.py`, `services/research.py` | 5 ✅ |
 | 12 | Unified tool registry/MCP with metadata | ✅ 9 ToolSpecs, MCP logged | `app/tools/registry.py`, `app/mcp/` | 4 ✅ |
 | 13 | Structured tool-execution logging (no secrets) | ✅ `tool_executions` + redaction | `app/tools/executions.py` | 4 ✅ |
 | 14 | Image workflow A: prompt + manual upload | ✅ | `services/visual.py`, `providers/images/` | 7 |
@@ -1073,7 +1073,7 @@ overview endpoint.
 | 2 — Unified Source Registry | DONE | 2026-11-25 | Registry FKs + extraction cache, find-or-create convergence, `/sources` API/page; **419 passed**; `typecheck`+`build` green |
 | 3 — Tavily primary + DDG fallback | DONE | 2026-11-25 | `SearchService` chain (no fan-out), Tavily provider + budget, fallback metadata, tool health, settings UI; **446 passed**; live stack verified |
 | 4 — Tool registry + execution logging | DONE | 2026-11-25 | `app/tools/*` registry+logger, `tool_executions` migration `c8d9e0f1a2b3`, `GET /tools` + `/tools/executions`, monitoring `tools` block, admin "ابزارها" tab, ToolTimeline; **455 passed**; ruff clean; `typecheck`+`build` green |
-| 5 — Smart progressive research | NOT_STARTED | — | — |
+| 5 — Smart progressive research | DONE | 2026-11-25 | `ResearchPlanner` + gap analysis + bounded supplementary round (runtime-capped, reason-recorded), cache/fresh counters, plan & gaps endpoints, research-tab plan/gaps UI; **468 passed**; typecheck+build green |
 | 6 — Policy orchestration + parallel generation | NOT_STARTED | — | — |
 | 7 — Image workflow A + B admin | NOT_STARTED | — | — |
 | 8 — Content types & publishing consolidation | NOT_STARTED | — | — |
@@ -1086,7 +1086,7 @@ overview endpoint.
 * Migration head: `a7b8c9d0e1f2`
 * Backend tests: **413 passed in 201.48s** (2026-11-25)
   `DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test .venv/bin/pytest -q`
-* Latest full run (after Phase 4): **455 passed in 234.50s** (2026-11-25)
+* Latest full run (after Phase 5): **468 passed in 210.21s** (2026-11-25)
 * Frontend: `npm run typecheck` and `npm run build` **green** (2026-11-25), `/sources` included in the route list
 
 ### Phase 3 record (2026-11-25)
@@ -1165,3 +1165,56 @@ overview endpoint.
   (`web_search` provider `tavily`, all configured); `GET /api/v1/tools/
 executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   response carries the `tools` block (zeros for a cycle without runs).
+
+### Phase 5 record (2026-11-25)
+
+* Planner: `app/services/research_planner.py` — read-only `ResearchPlanner`
+  with `build_cycle_plan` / `build_topic_plan` (planned stages, per-topic
+  primary sources, enabled feeds, YouTube availability, cache availability
+  probed via the Phase 2 cache, effective caps) and `analyze_run_gaps` which
+  evaluates a persisted run's sources against the brief requirements with no
+  network access. Stage list (`RESEARCH_STAGES`) is the single source for the
+  pipeline order shown in the UI.
+* Progressive loop in `ResearchService`: `_collect_sources` now returns a
+  third value — the `research` metadata dict — and orchestrates
+  gather → cache-first processing → gap analysis → one bounded supplementary
+  round → reprocessing of supplementary candidates (evidence indexes continue
+  so citations stay stable). The per-candidate fetch/extract/cache logic was
+  extracted into `_process_candidates` and is shared by both rounds.
+* Gap kinds: `insufficient_extracted` (vs `research_min_extracted_sources`),
+  `insufficient_domains` (vs `research_min_independent_sources`),
+  `insufficient_evidence` (vs `research_sources_per_topic`). Supplementary
+  queries are deterministic category-narrowed variants of the title/keyword;
+  every attempted query is logged with its targeted gap kinds, results count
+  and any error (bounded to 200 chars).
+* Hard caps: runtime setting `research_max_supplementary_queries` (default 4,
+  bounds 0–20, `0` disables the round; admin-editable via
+  `PUT /writer-config/limits` and the settings UI) plus the existing
+  `search_max_credits_per_run` budget — when the credit budget is exhausted
+  the round is skipped with a recorded reason instead of failing the run.
+* Persistence: `run.extra_metadata["research"]` carries cache counters
+  (`cached`/`fresh`), gaps, gaps-after and the supplementary log;
+  `brief.structured_data["research"]` mirrors the same for reviewer-facing
+  provenance. `validation_status` semantics untouched (briefs are never
+  auto-approved).
+* API: `GET /cycles/{id}/research/plan` (read-only preview; 404 on unknown
+  cycle) and `POST /cycles/{id}/research/gaps` (persisted-evidence analysis
+  per approved topic; `has_run: false` for topics without a run). Both honor
+  category scoping.
+* Frontend: research tab gained «برنامه پژوهش تدریجی» (caps pills + ordered
+  stages + cache availability), «تحلیل شکاف‌ها» (per-topic evidence stats and
+  gap rows with Persian labels, on-demand analysis button), and brief cards
+  now show a validation badge, cache/fresh counters, supplementary count and
+  limitations. `.health-pill.tone-sky` added to globals.css.
+* Mock-LLM fix exposed by richer evidence: with >8 sources the mock echoed
+  every source URL into writer drafts whose schemas cap URL lists (telegram
+  8, blog/youtube 10) and the telegram body then breached the 1200-character
+  quality gate (10 items failed in the weekly-cycle test). The mock now
+  behaves like a schema-compliant model via `_bounded_urls` — telegram cites
+  at most 2 URLs, blog/youtube at most 10.
+* Tests: `tests/test_phase5_progressive_research.py` — 13 tests (planner
+  shape, approved-only cycle plan, persisted-run gap analysis, supplementary
+  round with recorded reasons, runtime cap, cap=0 disable, no-gaps skip,
+  credit-budget skip, brief provenance, plan/gaps endpoints incl. 404 and
+  no-run cases). Full suite **468 passed in 210.21s**; `ruff check app/ tests/`
+  clean; `npm run typecheck` + `npm run build` green.

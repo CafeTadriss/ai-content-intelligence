@@ -45,6 +45,7 @@ from app.repositories.source_cache import SourceCacheRepository
 from app.repositories.sources import RssFeedRepository
 from app.schemas.research import ResearchBriefDraft
 from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
+from app.services.runtime_settings import RuntimeSettingsService
 from app.services.source_registry import SourceRegistryService
 from app.services.topic_processing import normalize_text
 from app.shared.urls import normalize_url, sha256_hex
@@ -313,13 +314,16 @@ class ResearchService:
         self.db.commit()
 
         try:
-            evidence, source_rows = self._collect_sources(topic, run, workflow=workflow)
+            evidence, source_rows, progressive = self._collect_sources(topic, run, workflow=workflow)
             run.extra_metadata = {
                 "force": force,
                 "sources_total": len(source_rows),
                 "sources_extracted": sum(
                     1 for source in source_rows if source.extraction_status == ExtractionStatus.EXTRACTED.value
                 ),
+                # Phase 5: cache-first counters, gap analysis and the
+                # supplementary round log with per-query reasons.
+                "research": progressive,
             }
             self.db.commit()
 
@@ -398,6 +402,14 @@ class ResearchService:
                         "prompt_version": RESEARCH_PROMPT_VERSION,
                         "model": response.model,
                         "provider": response.provider,
+                        # Phase 5: progressive-research provenance on the brief.
+                        "research": {
+                            "cached_sources": progressive["cache"]["cached"],
+                            "fresh_sources": progressive["cache"]["fresh"],
+                            "gaps": progressive["gaps"],
+                            "gaps_after": progressive.get("gaps_after", []),
+                            "supplementary_queries": progressive["supplementary"].get("queries", []),
+                        },
                     },
                 )
             )
@@ -509,12 +521,63 @@ class ResearchService:
 
     def _collect_sources(
         self, topic: Topic, run: ResearchRun, *, workflow: WorkflowRun
-    ) -> tuple[list[SourceEvidence], list[ResearchSource]]:
-        candidates = self._gather_candidates(topic, workflow=workflow)
+    ) -> tuple[list[SourceEvidence], list[ResearchSource], dict[str, Any]]:
+        """Progressive evidence collection (Phase 5).
+
+        1. Gather candidates (topic sources → RSS → YouTube → web search).
+        2. Process them cache-first (Phase 2 cache, Phase 4 tool logging).
+        3. Analyse gaps against the brief requirements.
+        4. Run one bounded supplementary search round when gaps remain.
+
+        Returns the evidence, the persisted source rows and a ``research``
+        metadata dict for the run/brief (cache counters, gaps, supplementary
+        log with a recorded reason for every attempted query).
+        """
         evidence: list[SourceEvidence] = []
         source_rows: list[ResearchSource] = []
         seen_urls: set[str] = set()
 
+        candidates = self._gather_candidates(topic, workflow=workflow)
+        self._process_candidates(
+            topic, run, candidates, workflow=workflow, seen_urls=seen_urls, evidence=evidence, source_rows=source_rows
+        )
+
+        progressive: dict[str, Any] = {"cache": self._cache_summary(source_rows), "gaps": [], "supplementary": {}}
+        gaps = self._analyze_gaps(evidence)
+        progressive["gaps"] = gaps
+        supplementary = self._run_supplementary_round(topic, gaps, workflow=workflow)
+        progressive["supplementary"] = supplementary["log"]
+        if supplementary["candidates"]:
+            self._process_candidates(
+                topic,
+                run,
+                supplementary["candidates"],
+                workflow=workflow,
+                seen_urls=seen_urls,
+                evidence=evidence,
+                source_rows=source_rows,
+            )
+            progressive["cache"] = self._cache_summary(source_rows)
+            progressive["gaps_after"] = self._analyze_gaps(evidence)
+        return evidence, source_rows, progressive
+
+    def _process_candidates(
+        self,
+        topic: Topic,
+        run: ResearchRun,
+        candidates: list[SourceCandidate],
+        *,
+        workflow: WorkflowRun,
+        seen_urls: set[str],
+        evidence: list[SourceEvidence],
+        source_rows: list[ResearchSource],
+    ) -> None:
+        """Fetch/extract candidates into the run; append evidence in place.
+
+        Shared by the initial gather and the supplementary round. Evidence
+        indexes continue from ``len(evidence)`` so citation numbers stay
+        stable across rounds.
+        """
         for candidate in candidates:
             ensure_not_cancelled(self.db, workflow.id)
             if candidate.url in seen_urls:
@@ -683,7 +746,143 @@ class ResearchService:
                         provider=(source_row.source_metadata or {}).get("provider", "unknown"),
                     )
                 )
-        return evidence, source_rows
+
+    # ------------------------------------------------------- gap analysis (5)
+
+    def _analyze_gaps(self, evidence: list[SourceEvidence]) -> list[dict[str, str]]:
+        """Compare the collected evidence against the brief requirements.
+
+        Mirrors the persisted-run analysis in ``ResearchPlanner`` so the UI
+        sees identical gap kinds before and after a run.
+        """
+        extracted = [item for item in evidence if item.extraction_status == ExtractionStatus.EXTRACTED.value]
+        domains = {(urlsplit(item.url).hostname or "").lower() for item in extracted}
+        gaps: list[dict[str, str]] = []
+        if len(extracted) < self.settings.research_min_extracted_sources:
+            gaps.append(
+                {
+                    "kind": "insufficient_extracted",
+                    "reason": "Fewer fully extracted pages than the configured minimum.",
+                    "detail": f"extracted={len(extracted)} < min={self.settings.research_min_extracted_sources}",
+                }
+            )
+        if len(domains) < self.settings.research_min_independent_sources:
+            gaps.append(
+                {
+                    "kind": "insufficient_domains",
+                    "reason": "Fewer independent source domains than the configured minimum.",
+                    "detail": f"domains={len(domains)} < min={self.settings.research_min_independent_sources}",
+                }
+            )
+        if len(evidence) < self.settings.research_sources_per_topic:
+            gaps.append(
+                {
+                    "kind": "insufficient_evidence",
+                    "reason": "Not enough usable evidence items for a well-grounded brief.",
+                    "detail": f"evidence={len(evidence)} < target={self.settings.research_sources_per_topic}",
+                }
+            )
+        return gaps
+
+    def _run_supplementary_round(
+        self, topic: Topic, gaps: list[dict[str, str]], *, workflow: WorkflowRun
+    ) -> dict[str, Any]:
+        """One bounded supplementary search round that closes recorded gaps.
+
+        Every query carries the gap ``reason`` it targets; the round is capped
+        by the runtime setting ``research_max_supplementary_queries`` (0
+        disables it) and by the remaining search credit budget.
+        """
+        log: dict[str, Any] = {"enabled": True, "queries": [], "candidates": 0, "skipped_reason": None}
+        if not gaps:
+            log["skipped_reason"] = "no_gaps"
+            return {"candidates": [], "log": log}
+
+        cap = RuntimeSettingsService(self.db).get("research_max_supplementary_queries")
+        if cap <= 0:
+            log["skipped_reason"] = "supplementary_disabled"
+            return {"candidates": [], "log": log}
+
+        stats = provider_stats(self.search_provider)
+        credits_used, max_credits = stats.get("credits_used"), stats.get("max_credits")
+        if isinstance(credits_used, int) and isinstance(max_credits, int) and credits_used >= max_credits:
+            log["skipped_reason"] = "search_credit_budget_exhausted"
+            return {"candidates": [], "log": log}
+
+        candidates: list[SourceCandidate] = []
+        for item in self._supplementary_queries(topic, gaps)[:cap]:
+            ensure_not_cancelled(self.db, workflow.id)
+            try:
+                results = self.tool_logger.execute(
+                    "web_search",
+                    self.search_provider.search,
+                    item["query"],
+                    max_results=self.settings.research_search_results_per_query,
+                    language=topic.original_keyword.language if topic.original_keyword else None,
+                    context=self._tool_context(topic, workflow),
+                    provider=self._search_result_provider,
+                    input_summary={"query": item["query"], "reason": item["reason"], "phase": "supplementary"},
+                    output_summary=lambda items: {"results": len(items)},
+                )
+            except Exception as exc:
+                logger.warning(
+                    "research_supplementary_search_failed",
+                    extra={
+                        "topic_id": str(topic.id),
+                        "extra_fields": {"query": item["query"], "error": str(exc)},
+                    },
+                )
+                log["queries"].append({**item, "results": 0, "error": str(exc)[:200]})
+                continue
+            log["queries"].append({**item, "results": len(results)})
+            for result in results:
+                candidates.append(
+                    SourceCandidate(
+                        url=result.url,
+                        title=result.title,
+                        snippet=result.snippet,
+                        provider=result.provider,
+                        metadata={
+                            **(result.metadata or {}),
+                            "origin": "supplementary_search",
+                            "gap_kinds": item["reason"],
+                        },
+                    )
+                )
+        log["candidates"] = len(candidates)
+        return {"candidates": candidates, "log": log}
+
+    def _supplementary_queries(self, topic: Topic, gaps: list[dict[str, str]]) -> list[dict[str, str]]:
+        """Deterministic query variants for the supplementary round.
+
+        The initial pass already searched the topic title and the raw keyword;
+        variants narrow them by the category display name so the queries are
+        meaningfully different instead of repeating the same search.
+        """
+        keyword = topic.original_keyword.keyword if topic.original_keyword else None
+        category_name = (topic.category.name if topic.category else "").strip()
+        kinds = ",".join(gap["kind"] for gap in gaps) or "insufficient_evidence"
+        base = [topic.title]
+        if keyword and keyword.casefold() != topic.title.casefold():
+            base.append(keyword)
+
+        variants: list[dict[str, str]] = []
+        seen: set[str] = {query.casefold() for query in base}
+        for stem in base:
+            if not category_name:
+                break
+            variant = f"{stem} {category_name}".strip()
+            if variant.casefold() in seen:
+                continue
+            seen.add(variant.casefold())
+            variants.append({"query": variant, "reason": kinds})
+        return variants
+
+    @staticmethod
+    def _cache_summary(source_rows: list[ResearchSource]) -> dict[str, int]:
+        """Cache-first counters reported on the run/brief (Phase 5)."""
+        cached = sum(1 for row in source_rows if (row.source_metadata or {}).get("cache_hit"))
+        return {"cached": cached, "fresh": len(source_rows) - cached}
 
     def _gather_candidates(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
         """Collect candidate sources from every configured research tool.

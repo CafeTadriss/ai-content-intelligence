@@ -167,7 +167,7 @@ def test_research_reuses_cached_extraction_and_links_registry(db: Session, seede
     fetcher = CountingFetcher()
     service = _service(db, fetcher)
 
-    evidence, rows = service._collect_sources(topic, _run(db, topic), workflow=workflow)
+    evidence, rows, _progressive = service._collect_sources(topic, _run(db, topic), workflow=workflow)
     assert len(rows) == 1
     assert rows[0].input_source_id == registry.id
     assert rows[0].source_metadata["input_source_id"] == str(registry.id)
@@ -182,7 +182,7 @@ def test_research_reuses_cached_extraction_and_links_registry(db: Session, seede
     assert cache.expires_at > datetime.now(UTC)
 
     # A second run for the same URL must not hit the network again.
-    second_evidence, second_rows = service._collect_sources(topic, _run(db, topic), workflow=workflow)
+    second_evidence, second_rows, _second = service._collect_sources(topic, _run(db, topic), workflow=workflow)
     assert fetcher.calls == [URL]
     assert len(second_rows) == 1
     assert second_rows[0].source_metadata["cache_hit"] is True
@@ -203,6 +203,6 @@ def test_expired_cache_entry_refetches(db: Session, seeded) -> None:
     cache.expires_at = datetime.now(UTC) - timedelta(days=1)
     db.commit()
 
-    _, rows = service._collect_sources(topic, _run(db, topic), workflow=workflow)
+    _, rows, _ = service._collect_sources(topic, _run(db, topic), workflow=workflow)
     assert fetcher.calls == [URL, URL]
     assert rows[0].source_metadata.get("cache_hit") is not True

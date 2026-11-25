@@ -16,6 +16,7 @@ from app.domain.rules import (
     LONG_FORM_TARGET_AI,
     REELS_TARGET_ACADEMIC,
     REELS_TARGET_AI,
+    RESEARCH_MAX_SUPPLEMENTARY_QUERIES,
 )
 from app.models.catalog import Category
 
@@ -40,6 +41,8 @@ DEFAULT_LIMITS: dict[str, int] = {
     "long_form_target_default": LONG_FORM_TARGET_AI,
     "discovery_processes": 2,
     "content_processes": 2,
+    # Phase 5: gap-closing supplementary searches per research run (0 = off).
+    "research_max_supplementary_queries": RESEARCH_MAX_SUPPLEMENTARY_QUERIES,
 }
 
 LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
@@ -59,6 +62,7 @@ LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
     "long_form_target_default": (1, 250),
     "discovery_processes": (1, 8),
     "content_processes": (1, 8),
+    "research_max_supplementary_queries": (0, 20),
 }
 
 

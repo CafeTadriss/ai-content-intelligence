@@ -24,6 +24,17 @@ def _sentence(text: str, limit: int = 240) -> str:
     return cut.rstrip(" ,.;:") + "…"
 
 
+def _bounded_urls(context: dict[str, Any], limit: int) -> list[str]:
+    """Echo at most ``limit`` source URLs, like a schema-compliant model would.
+
+    Rich evidence (Phase 5 supplementary rounds) can push a brief past the
+    per-writer URL caps (telegram 8, blog/youtube 10); a real model reads the
+    schema and picks a compliant subset, so the deterministic mock does too.
+    """
+    urls = [str(url) for url in (context.get("source_urls") or []) if url]
+    return urls[:limit]
+
+
 def _source_text(source: dict[str, Any]) -> str:
     return str(source.get("text") or source.get("snippet") or "").strip()
 
@@ -517,7 +528,10 @@ def _telegram_ai(context: dict[str, Any]) -> dict[str, Any]:
             "working with an AI assistant, with one clear focal point and minimal text."
         ),
         "infographic_brief": None,
-        "source_urls": context.get("source_urls") or [],
+        # A short-form post cites a couple of sources, not the whole brief:
+        # every appended URL also inflates the rendered body, which must stay
+        # within the 1200-character Telegram quality gate.
+        "source_urls": _bounded_urls(context, 2),
         "signature": signature,
     }
 
@@ -588,7 +602,7 @@ def _reels(context: dict[str, Any]) -> dict[str, Any]:
 def _blog(context: dict[str, Any]) -> dict[str, Any]:
     topic = str(context.get("topic") or "موضوع")
     summary = _sentence(str(context.get("summary") or ""), 420)
-    source_urls = context.get("source_urls") or []
+    source_urls = _bounded_urls(context, 10)
     seed = _topic_seed(topic)
     paragraphs = _persian_paragraphs(topic, 13)
     sections = [
@@ -698,7 +712,7 @@ def _youtube(context: dict[str, Any]) -> dict[str, Any]:
             "خروجی به کیفیت ورودی و بازبینی انسانی وابسته است.",
             "شرایط هر فرد متفاوت است و یک روش برای همه مناسب نیست.",
         ],
-        "resources": context.get("source_urls") or [],
+        "resources": _bounded_urls(context, 10),
         "conclusion": _pick(_YOUTUBE_CONCLUSIONS, seed, 3),
         "cta": _pick(_YOUTUBE_CTAS, seed, 4),
         "visual_notes": "Talking head with occasional b-roll, large Persian lower-thirds, clean studio background.",

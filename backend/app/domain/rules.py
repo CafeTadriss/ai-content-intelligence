@@ -30,6 +30,11 @@ EXPECTED_TOTAL_CONTENT_ITEMS = (
     EXPECTED_TELEGRAM_ITEMS + EXPECTED_REELS_ITEMS + EXPECTED_BLOG_ITEMS + EXPECTED_YOUTUBE_ITEMS
 )  # 72
 
+# Phase 5: hard cap on supplementary (gap-closing) web searches per research
+# run. 0 disables the supplementary round entirely. Admin-editable via
+# runtime settings (see RuntimeSettingsService.LIMIT_BOUNDS).
+RESEARCH_MAX_SUPPLEMENTARY_QUERIES = 4
+
 CATEGORY_TARGETS = {
     "ai": APPROVAL_TARGET_AI,
     "academic": APPROVAL_TARGET_ACADEMIC,

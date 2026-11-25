@@ -218,6 +218,8 @@ export interface ResearchBrief {
   course_reference: Record<string, unknown> | null;
   sources: Array<Record<string, unknown>>;
   structured_data: Record<string, unknown>;
+  validation_status: string;
+  limitations: string[];
   created_at: string;
   updated_at: string;
 }
@@ -241,6 +243,60 @@ export interface ResearchProgress {
   pending: number;
   topics: ResearchTopicStatus[];
   workflow: Workflow | null;
+}
+
+export interface ResearchPlanCaps {
+  sources_per_topic: number;
+  rss_sources_per_topic: number;
+  youtube_sources_per_topic: number;
+  search_max_credits_per_run: number;
+  max_supplementary_queries: number;
+  min_extracted_sources: number;
+  min_independent_sources: number;
+}
+
+export interface ResearchTopicPlan {
+  topic_id: string;
+  title: string;
+  category_slug: string;
+  brief_version: number;
+  primary_sources: number;
+  rss_feeds_enabled: number;
+  youtube_enabled: boolean;
+  web_search_queries: string[];
+  cache: { enabled: boolean; available_hits: number; ttl_days: number };
+  caps: ResearchPlanCaps;
+}
+
+export interface ResearchCyclePlan {
+  cycle_id: string;
+  approved_topics: number;
+  total_topics: number;
+  caps: ResearchPlanCaps;
+  stages: Array<{ key: string; label: string; detail: string }>;
+  topics: ResearchTopicPlan[];
+}
+
+export interface ResearchGapItem {
+  kind: string;
+  reason: string;
+  detail: string;
+}
+
+export interface ResearchTopicGaps {
+  topic_id: string;
+  title: string;
+  brief_version: number | null;
+  has_run: boolean;
+  evidence?: { total_sources: number; extracted: number; snippet_only: number; distinct_domains: number };
+  gaps: ResearchGapItem[];
+  supplementary_cap: number;
+}
+
+export interface ResearchCycleGaps {
+  cycle_id: string;
+  approved_topics: number;
+  topics: ResearchTopicGaps[];
 }
 
 export interface QualityCheck {

@@ -117,3 +117,69 @@ class ResearchProgressRead(BaseModel):
     pending: int
     topics: list[ResearchTopicStatusRead]
     workflow: WorkflowRead | None
+
+
+# --------------------------------------------------------------- Phase 5: plan
+
+
+class ResearchPlanCaps(BaseModel):
+    sources_per_topic: int
+    rss_sources_per_topic: int
+    youtube_sources_per_topic: int
+    search_max_credits_per_run: int
+    max_supplementary_queries: int
+    min_extracted_sources: int
+    min_independent_sources: int
+
+
+class ResearchPlanStage(BaseModel):
+    key: str
+    label: str
+    detail: str
+
+
+class ResearchTopicPlan(BaseModel):
+    topic_id: uuid.UUID
+    title: str
+    category_slug: str
+    brief_version: int
+    primary_sources: int
+    rss_feeds_enabled: int
+    youtube_enabled: bool
+    web_search_queries: list[str]
+    cache: dict[str, Any]
+    caps: ResearchPlanCaps
+
+
+class ResearchCyclePlanRead(BaseModel):
+    cycle_id: uuid.UUID
+    approved_topics: int
+    total_topics: int
+    caps: ResearchPlanCaps
+    stages: list[ResearchPlanStage]
+    topics: list[ResearchTopicPlan]
+
+
+# --------------------------------------------------------------- Phase 5: gaps
+
+
+class ResearchGapItem(BaseModel):
+    kind: str
+    reason: str
+    detail: str
+
+
+class ResearchTopicGapsRead(BaseModel):
+    topic_id: uuid.UUID
+    title: str
+    brief_version: int | None = None
+    has_run: bool
+    evidence: dict[str, int] = Field(default_factory=dict)
+    gaps: list[ResearchGapItem] = Field(default_factory=list)
+    supplementary_cap: int = 0
+
+
+class ResearchCycleGapsRead(BaseModel):
+    cycle_id: uuid.UUID
+    approved_topics: int
+    topics: list[ResearchTopicGapsRead]

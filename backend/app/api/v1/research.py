@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
@@ -12,17 +12,22 @@ from app.api.deps import CategoryScope, assert_topic_allowed, get_category_scope
 from app.core.errors import NotFoundError
 from app.models.enums import WorkflowType
 from app.models.research import ResearchBrief
-from app.repositories.discovery import TopicRepository
+from app.repositories.discovery import DiscoveryCycleRepository, TopicRepository
 from app.repositories.research import ResearchRepository
 from app.schemas.research import (
     ResearchBriefRead,
+    ResearchCycleGapsRead,
+    ResearchCyclePlanRead,
+    ResearchGapItem,
     ResearchProgressRead,
     ResearchRunRead,
     ResearchSourceRead,
+    ResearchTopicGapsRead,
 )
 from app.schemas.workflows import WorkflowRead, WorkflowStartResponse
 from app.services.dispatch import dispatch_workflow
 from app.services.research import ResearchService
+from app.services.research_planner import ResearchPlanner
 from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["research"])
@@ -170,3 +175,86 @@ def get_research_source(source_id: uuid.UUID, repo: ResearchRepoDep, scope: Scop
     run = repo.get_run(source.research_run_id)
     assert_topic_allowed(scope, repo.db, run.topic_id if run else None)
     return ResearchSourceRead.model_validate(source)
+
+
+# ------------------------------------------------------------------ Phase 5
+
+
+def _planner(db: Annotated[Session, Depends(get_db)]) -> ResearchPlanner:
+    return ResearchPlanner(db)
+
+
+PlannerDep = Annotated[ResearchPlanner, Depends(_planner)]
+
+
+def _cycle_repo(db: Annotated[Session, Depends(get_db)]) -> DiscoveryCycleRepository:
+    return DiscoveryCycleRepository(db)
+
+
+CycleRepoDep = Annotated[DiscoveryCycleRepository, Depends(_cycle_repo)]
+
+
+def _require_cycle(
+    cycle_id: uuid.UUID,
+    repo: CycleRepoDep,
+    scope: ScopeDep,
+):
+    from app.models.discovery import DiscoveryCycle
+
+    cycle = repo.get(cycle_id)
+    if cycle is None:
+        raise NotFoundError("Discovery cycle not found")
+    assert isinstance(cycle, DiscoveryCycle)
+    return cycle
+
+
+@router.get("/cycles/{cycle_id}/research/plan", response_model=ResearchCyclePlanRead)
+def get_research_plan(
+    cycle_id: uuid.UUID,
+    planner: PlannerDep,
+    scope: ScopeDep,
+    cycle: Annotated[Any, Depends(_require_cycle)],
+) -> ResearchCyclePlanRead:
+    """Read-only preview of the progressive research pipeline for this cycle."""
+    return ResearchCyclePlanRead.model_validate(planner.build_cycle_plan(cycle_id))
+
+
+@router.post("/cycles/{cycle_id}/research/gaps", response_model=ResearchCycleGapsRead)
+def analyze_research_gaps(
+    cycle_id: uuid.UUID,
+    planner: PlannerDep,
+    repo: ResearchRepoDep,
+    scope: ScopeDep,
+    cycle: Annotated[Any, Depends(_require_cycle)],
+) -> ResearchCycleGapsRead:
+    """Analyse persisted evidence per approved topic; no network calls."""
+    topics = TopicRepository(repo.db).list_approved(
+        cycle_id, category_ids=scope.allowed_ids if scope.is_scoped else None
+    )
+    items: list[ResearchTopicGapsRead] = []
+    for topic in topics:
+        run = repo.latest_run_for_topic(topic.id)
+        brief = repo.latest_brief_for_topic(topic.id)
+        if run is None:
+            items.append(
+                ResearchTopicGapsRead(
+                    topic_id=topic.id,
+                    title=topic.title,
+                    brief_version=brief.version if brief else None,
+                    has_run=False,
+                )
+            )
+            continue
+        analysis = planner.analyze_run_gaps(run)
+        items.append(
+            ResearchTopicGapsRead(
+                topic_id=topic.id,
+                title=topic.title,
+                brief_version=brief.version if brief else None,
+                has_run=True,
+                evidence=analysis["evidence"],
+                gaps=[ResearchGapItem.model_validate(gap) for gap in analysis["gaps"]],
+                supplementary_cap=analysis["supplementary_cap"],
+            )
+        )
+    return ResearchCycleGapsRead(cycle_id=cycle_id, approved_topics=len(topics), topics=items)
