@@ -1160,3 +1160,8 @@ overview endpoint.
 * Verification: `ruff check app/ tests/` clean (also fixed 3 pre-existing
   Phase-2 lint leftovers); targeted tests 37 passed; full suite **455 passed
   in 234.50s**; `npm run typecheck` + `npm run build` green.
+* Live stack (Docker rebuild, commit `b6e28d7`): alembic head `c8d9e0f1a2b3`,
+  `tool_executions` table present; `GET /api/v1/tools` lists 9 tools
+  (`web_search` provider `tavily`, all configured); `GET /api/v1/tools/
+executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
+  response carries the `tools` block (zeros for a cycle without runs).
