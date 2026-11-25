@@ -697,8 +697,9 @@ test baseline) without changing behaviour.
 **Goal:** manual and automated sources become one record with provenance.
 
 **Backend**
-* Extract canonicalization into `app/domain/source_identity.py`; reuse it in
-  manual input, discovery and research.
+* Reuse the existing dependency-free identity helpers in `app/shared/urls.py`
+  (`normalize_url`, `canonical_dedupe_key`, `priority_for`) across manual input,
+  discovery, cycle tools and research. No duplicate module is created.
 * Add `input_source_id` nullable FKs on `topic_sources` and `research_sources`.
 * Add `source_cache_entries` model + repository.
 * `CycleSourceService` and discovery write/attach registry rows instead of
@@ -708,9 +709,11 @@ test baseline) without changing behaviour.
 * Dedupe on canonical URL + content hash; manual priority 1 stays.
 
 **Frontend**
-* `/sources` table with filters (method, provider, category, status, cycle).
-* Manual add form reuses existing input endpoints.
-* `/inputs` and `/discovery` become filtered views (or redirect) of `/sources`.
+* `/sources` registry table with filters (type, method, status, category,
+  cycle, search), quick URL/YouTube add (reusing `/inputs/*`), and detail links.
+* `/inputs` keeps the full manual forms (text/PDF/batch) and `/discovery`
+  keeps run/schedule/RSS management; both stay reachable from `/sources`
+  instead of being redirected, so no existing workflow is lost.
 
 **DB/migrations**
 * `…_source_registry_links` + `…_source_cache`.
@@ -1046,8 +1049,8 @@ overview endpoint.
 
 1. **Search credit cap default** — proposed `search_max_credits_per_run = 20`
    (runtime setting, admin-editable). Confirm before Phase 3 if cost matters.
-2. **Cache TTL default** — proposed 30 days for extracted text, 7 days for
-   snippets. Confirm before Phase 5.
+2. **Cache TTL default** — resolved in Phase 2: `SOURCE_CACHE_TTL_DAYS=30`
+   (env, additive) for extracted text; snippets are not cached separately.
 3. **Automation default** — proposed "off" (identical to baseline) with an
    admin opt-in. Confirm before Phase 6.
 4. **Parallel generation default** — keep `content_processes = 2` (existing
@@ -1064,7 +1067,7 @@ overview endpoint.
 |---|---|---|---|
 | 0 — Baseline & safety net | DONE | 2026-11-25 | Plan created; `TAVILY_API_KEY` placeholder added to `.env.example`; full suite **413 passed** (201s) |
 | 1 — Unified navigation & cycle UX shell | DONE | 2026-11-25 | Sidebar consolidated (`/cycles`, `/sources`), publishing renamed, grouped cycle tabs, `/sources` shell; `typecheck` + `build` green |
-| 2 — Unified Source Registry | NOT_STARTED | — | — |
+| 2 — Unified Source Registry | DONE | 2026-11-25 | Registry FKs + extraction cache, find-or-create convergence, `/sources` API/page; **419 passed**; `typecheck`+`build` green |
 | 3 — Tavily primary + DDG fallback | NOT_STARTED | — | — |
 | 4 — Tool registry + execution logging | NOT_STARTED | — | — |
 | 5 — Smart progressive research | NOT_STARTED | — | — |
@@ -1080,4 +1083,5 @@ overview endpoint.
 * Migration head: `a7b8c9d0e1f2`
 * Backend tests: **413 passed in 201.48s** (2026-11-25)
   `DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test .venv/bin/pytest -q`
+* Latest full run (after Phase 2): **419 passed in 200.27s** (2026-11-25)
 * Frontend: `npm run typecheck` and `npm run build` **green** (2026-11-25), `/sources` included in the route list

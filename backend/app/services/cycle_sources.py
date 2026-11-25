@@ -22,11 +22,12 @@ from app.core.config import Settings, get_settings
 from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.catalog import Category
 from app.models.discovery import DiscoveryCycle
-from app.models.enums import InputMethod, SourceType
+from app.models.enums import SourceProcessingStatus
 from app.models.sources import InputSource
 from app.schemas.sources import ManualTextInput, ManualWebInput, ManualYouTubeInput
 from app.services.input_sources import IngestOutcome, InputSourceService
 from app.services.manual_input import ManualInputService
+from app.services.source_registry import SourceRegistryService
 
 
 class CycleSourceService:
@@ -35,6 +36,7 @@ class CycleSourceService:
         self.settings = settings or get_settings()
         self.manual = ManualInputService(db)
         self.inputs = InputSourceService(db)
+        self.registry = SourceRegistryService(db)
 
     # -- helpers -----------------------------------------------------------
 
@@ -50,8 +52,7 @@ class CycleSourceService:
             raise NotFoundError("Category not found or inactive")
         return category
 
-    def _attach(self, outcome: IngestOutcome, cycle: DiscoveryCycle) -> InputSource:
-        source = outcome.source
+    def _attach_source(self, source: InputSource, cycle: DiscoveryCycle) -> InputSource:
         source.discovery = {
             **dict(source.discovery or {}),
             "cycle_id": str(cycle.id),
@@ -60,6 +61,9 @@ class CycleSourceService:
         source.raw_metadata = {**dict(source.raw_metadata or {}), "cycle_id": str(cycle.id)}
         self.db.commit()
         return source
+
+    def _attach(self, outcome: IngestOutcome, cycle: DiscoveryCycle) -> InputSource:
+        return self._attach_source(outcome.source, cycle)
 
     # -- manual (priority 1) ----------------------------------------------
 
@@ -119,7 +123,13 @@ class CycleSourceService:
         provider: str,
         limit: int = 5,
     ) -> int:
-        """Persist tool results as automated input sources for the cycle."""
+        """Persist tool results as automated registry rows attached to the cycle.
+
+        The registry uses the same dedupe keys as manual input, so a URL the
+        reviewer already added manually is reused instead of duplicated.
+        Results stay ``pending`` so the cycle's discovery pass promotes them
+        into topics exactly as before.
+        """
         cycle = self._cycle(cycle_id)
         category = self._category(category_id)
         created = 0
@@ -127,21 +137,19 @@ class CycleSourceService:
             url = str(result.get("url") or "").strip()
             if not url.startswith(("http://", "https://")):
                 continue
-            outcome = self.inputs.ingest(
-                source_type=SourceType.WEB.value,
-                input_method=InputMethod.AUTOMATED.value,
+            source, is_new = self.registry.ensure_automated_result(
                 category=category,
-                dedupe_key=url,
-                original_url=url,
-                canonical_url=url,
+                url=url,
                 title=(result.get("title") or "")[:500] or None,
-                description=(result.get("snippet") or result.get("summary") or "")[:4000] or None,
-                publisher=provider,
-                raw_metadata={"provider": provider, "tool": provider},
-                discovery={"cycle_id": str(cycle.id), "provider": provider, "tool_origin": True},
+                snippet=(result.get("snippet") or result.get("summary") or "")[:4000] or None,
+                provider=provider,
+                cycle_id=cycle.id,
+                origin="cycle_tool",
+                processing_status=SourceProcessingStatus.PENDING.value,
+                tool_origin=True,
             )
-            self._attach(outcome, cycle)
-            if not outcome.deduplicated:
+            self._attach_source(source, cycle)
+            if is_new:
                 created += 1
         return created
 

@@ -25,6 +25,7 @@ from app.models.sources import (
     CategoryDiscoverySetting,
     InputSource,
     RssFeed,
+    SourceCacheEntry,
     SourceDiscoveryRun,
 )
 from app.models.workflow import LLMUsage, WorkflowRun
@@ -58,6 +59,7 @@ __all__ = [
     "ResearchSource",
     "RssFeed",
     "RuntimeSetting",
+    "SourceCacheEntry",
     "SourceDiscoveryRun",
     "TelegramMessage",
     "Topic",

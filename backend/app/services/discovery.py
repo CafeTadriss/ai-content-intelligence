@@ -38,6 +38,7 @@ from app.repositories.discovery import (
 from app.repositories.sources import InputSourceRepository
 from app.services.cancellation import CANCEL_MESSAGE, WorkflowCancelled, ensure_not_cancelled
 from app.services.runtime_settings import RuntimeSettingsService
+from app.services.source_registry import SourceRegistryService
 from app.services.topic_processing import (
     ScoringInput,
     ScoringWeights,
@@ -142,6 +143,7 @@ class DiscoveryService:
         self.courses = CourseRepository(db)
         self.workflows = WorkflowRunRepository(db)
         self.input_sources = InputSourceRepository(db)
+        self.registry = SourceRegistryService(db)
         self.runtime = RuntimeSettingsService(db)
 
     def _build_scoring_service(self) -> TopicScoringService:
@@ -521,6 +523,7 @@ class DiscoveryService:
                 self.sources.add(
                     TopicSource(
                         topic_id=topic.id,
+                        input_source_id=source.id,
                         url=url[:2048],
                         title=(source.title or title)[:500],
                         snippet=(source.description or "")[:4000] or None,
@@ -588,14 +591,29 @@ class DiscoveryService:
             created = True
 
         if self.sources.get_by_url(topic.id, search_result.url) is None:
+            # Every search result resolves to one registry row, so the same URL
+            # found manually and automatically is the same source.
+            registry_source, _ = self.registry.ensure_automated_result(
+                category=category,
+                url=search_result.url,
+                title=title,
+                snippet=(search_result.snippet or "")[:4000] or None,
+                provider=search_result.provider,
+                cycle_id=cycle.id,
+                origin="cycle_search",
+            )
             self.sources.add(
                 TopicSource(
                     topic_id=topic.id,
+                    input_source_id=registry_source.id,
                     url=search_result.url[:2048],
                     title=title,
                     snippet=(search_result.snippet or "")[:4000] or None,
                     provider=search_result.provider,
-                    source_metadata=search_result.metadata or {},
+                    source_metadata={
+                        **(search_result.metadata or {}),
+                        "input_source_id": str(registry_source.id),
+                    },
                 )
             )
         return created

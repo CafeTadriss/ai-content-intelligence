@@ -7,7 +7,7 @@ import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -40,10 +40,13 @@ from app.repositories.discovery import (
     WorkflowRunRepository,
 )
 from app.repositories.research import ResearchRepository
+from app.repositories.source_cache import SourceCacheRepository
 from app.repositories.sources import RssFeedRepository
 from app.schemas.research import ResearchBriefDraft
 from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
+from app.services.source_registry import SourceRegistryService
 from app.services.topic_processing import normalize_text
+from app.shared.urls import normalize_url, sha256_hex
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +204,8 @@ class ResearchService:
         self.research = ResearchRepository(db)
         self.courses = CourseRepository(db)
         self.workflows = WorkflowRunRepository(db)
+        self.registry = SourceRegistryService(db)
+        self.cache = SourceCacheRepository(db)
 
     # ------------------------------------------------------------------ public
 
@@ -502,61 +507,108 @@ class ResearchService:
             if self.research.find_source(run.id, candidate.url) is not None:
                 continue
 
+            canonical_url = normalize_url(candidate.url) or candidate.url
+            registry_source = self.registry.find_by_url(canonical_url) or self.registry.find_by_url(candidate.url)
+            source_metadata: dict[str, Any] = {
+                **candidate.metadata,
+                "provider": candidate.provider,
+                "domain_quality": self._domain_quality(candidate.url)[0],
+                "domain_quality_score": self._domain_quality(candidate.url)[1],
+            }
+            if registry_source is not None:
+                source_metadata["input_source_id"] = str(registry_source.id)
+
             source_row = self.research.add_source(
                 ResearchSource(
                     research_run_id=run.id,
+                    input_source_id=registry_source.id if registry_source is not None else None,
                     url=candidate.url[:2048],
                     title=(candidate.title or "")[:500] or None,
                     snippet=candidate.snippet,
                     extraction_status=ExtractionStatus.PENDING.value,
-                    source_metadata={
-                        **candidate.metadata,
-                        "provider": candidate.provider,
-                        "domain_quality": self._domain_quality(candidate.url)[0],
-                        "domain_quality_score": self._domain_quality(candidate.url)[1],
-                    },
+                    source_metadata=source_metadata,
                 )
             )
             self.db.commit()
 
-            try:
-                fetched = self.fetcher.fetch(candidate.url)
-                extracted = self.extractor.extract(fetched.text, url=fetched.final_url)
-                if extracted.success and extracted.text.strip():
-                    text = extracted.text.strip()[: self.settings.research_max_source_chars]
-                    source_row.extracted_text = text
-                    source_row.extraction_status = ExtractionStatus.EXTRACTED.value
-                    source_row.http_status = fetched.status_code
-                    source_row.title = (extracted.title or source_row.title or "")[:500] or None
-                    quality, score = self._domain_quality(fetched.final_url)
-                    source_row.source_metadata = {
-                        **(source_row.source_metadata or {}),
-                        "final_url": fetched.final_url,
-                        "extraction_method": extracted.method,
-                        "content_type": fetched.content_type,
-                        "domain_quality": quality,
-                        "domain_quality_score": score,
-                    }
-                else:
+            cached = (
+                self.cache.find_valid(canonical_url)
+                if self.settings.source_cache_enabled and canonical_url.startswith(("http://", "https://"))
+                else None
+            )
+            if cached is not None:
+                # Cache hit: reuse the previous extraction instead of fetching
+                # the page again. The run still records its own source row and
+                # the reviewer sees when the text was originally fetched.
+                text = (cached.extracted_text or "").strip()[: self.settings.research_max_source_chars]
+                source_row.extracted_text = text
+                source_row.extraction_status = ExtractionStatus.EXTRACTED.value
+                source_row.http_status = cached.http_status
+                source_row.title = (cached.title or source_row.title or "")[:500] or None
+                quality, score = self._domain_quality(candidate.url)
+                source_row.source_metadata = {
+                    **(source_row.source_metadata or {}),
+                    "cache_hit": True,
+                    "cache_fetched_at": cached.fetched_at.isoformat(),
+                    "cache_expires_at": cached.expires_at.isoformat(),
+                    "final_url": (cached.raw_metadata or {}).get("final_url", candidate.url),
+                    "extraction_method": cached.extraction_method,
+                    "domain_quality": quality,
+                    "domain_quality_score": score,
+                }
+            else:
+                try:
+                    fetched = self.fetcher.fetch(candidate.url)
+                    extracted = self.extractor.extract(fetched.text, url=fetched.final_url)
+                    if extracted.success and extracted.text.strip():
+                        text = extracted.text.strip()[: self.settings.research_max_source_chars]
+                        source_row.extracted_text = text
+                        source_row.extraction_status = ExtractionStatus.EXTRACTED.value
+                        source_row.http_status = fetched.status_code
+                        source_row.title = (extracted.title or source_row.title or "")[:500] or None
+                        quality, score = self._domain_quality(fetched.final_url)
+                        source_row.source_metadata = {
+                            **(source_row.source_metadata or {}),
+                            "final_url": fetched.final_url,
+                            "extraction_method": extracted.method,
+                            "content_type": fetched.content_type,
+                            "domain_quality": quality,
+                            "domain_quality_score": score,
+                        }
+                        if canonical_url.startswith(("http://", "https://")):
+                            now = datetime.now(UTC)
+                            self.cache.upsert(
+                                canonical_url=canonical_url,
+                                content_hash=sha256_hex(text),
+                                title=source_row.title,
+                                extracted_text=text,
+                                http_status=fetched.status_code,
+                                provider=candidate.provider,
+                                extraction_method=extracted.method,
+                                fetched_at=now,
+                                expires_at=now + timedelta(days=self.settings.source_cache_ttl_days),
+                                raw_metadata={"final_url": fetched.final_url},
+                            )
+                    else:
+                        source_row.extraction_status = ExtractionStatus.FAILED.value
+                        source_row.http_status = fetched.status_code
+                        source_row.source_metadata = {
+                            **(source_row.source_metadata or {}),
+                            "extraction_error": extracted.error or "No usable text",
+                            "final_url": fetched.final_url,
+                        }
+                except FetchError as exc:
                     source_row.extraction_status = ExtractionStatus.FAILED.value
-                    source_row.http_status = fetched.status_code
                     source_row.source_metadata = {
                         **(source_row.source_metadata or {}),
-                        "extraction_error": extracted.error or "No usable text",
-                        "final_url": fetched.final_url,
+                        "fetch_error": str(exc)[:500],
                     }
-            except FetchError as exc:
-                source_row.extraction_status = ExtractionStatus.FAILED.value
-                source_row.source_metadata = {
-                    **(source_row.source_metadata or {}),
-                    "fetch_error": str(exc)[:500],
-                }
-            except Exception as exc:
-                source_row.extraction_status = ExtractionStatus.FAILED.value
-                source_row.source_metadata = {
-                    **(source_row.source_metadata or {}),
-                    "unexpected_error": str(exc)[:500],
-                }
+                except Exception as exc:
+                    source_row.extraction_status = ExtractionStatus.FAILED.value
+                    source_row.source_metadata = {
+                        **(source_row.source_metadata or {}),
+                        "unexpected_error": str(exc)[:500],
+                    }
             self.db.commit()
             source_rows.append(source_row)
 

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.sources import (
@@ -29,6 +29,16 @@ class InputSourceRepository:
             return None
         return self.db.scalar(select(InputSource).where(InputSource.dedupe_key == dedupe_key))
 
+    def find_by_url(self, url: str | None) -> InputSource | None:
+        """Registry lookup by canonical URL first, then the original URL."""
+        if not url:
+            return None
+        return self.db.scalar(
+            select(InputSource).where(
+                or_(InputSource.canonical_url == url, InputSource.original_url == url)
+            )
+        )
+
     def add(self, source: InputSource) -> InputSource:
         self.db.add(source)
         self.db.flush()
@@ -42,6 +52,8 @@ class InputSourceRepository:
         category_id: uuid.UUID | None = None,
         category_ids: Sequence[uuid.UUID] | None = None,
         processing_status: str | None = None,
+        provider: str | None = None,
+        cycle_id: uuid.UUID | None = None,
         search: str | None = None,
         limit: int = 20,
         offset: int = 0,
@@ -57,6 +69,15 @@ class InputSourceRepository:
             filters.append(InputSource.category_id.in_(list(category_ids)))
         if processing_status is not None:
             filters.append(InputSource.processing_status == processing_status)
+        if provider is not None:
+            filters.append(
+                or_(
+                    InputSource.publisher == provider,
+                    InputSource.raw_metadata["provider"].astext == provider,
+                )
+            )
+        if cycle_id is not None:
+            filters.append(InputSource.discovery["cycle_id"].astext == str(cycle_id))
         if search:
             filters.append(InputSource.title.ilike(f"%{search.strip()}%"))
 

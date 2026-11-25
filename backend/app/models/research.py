@@ -51,6 +51,10 @@ class ResearchSource(Base, UUIDPrimaryKeyMixin):
         ForeignKey("research_runs.id", ondelete="CASCADE"),
         nullable=False,
     )
+    # Registry provenance; nullable for runs that predate the registry.
+    input_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("input_sources.id", ondelete="SET NULL"), index=True
+    )
     url: Mapped[str] = mapped_column(String(2048), nullable=False)
     title: Mapped[str | None] = mapped_column(String(500))
     snippet: Mapped[str | None] = mapped_column(Text)

@@ -120,6 +120,11 @@ class Settings(BaseSettings):
     research_min_independent_sources: int = 3
     research_require_extracted_source: bool = False
     research_prompt_max_chars: int = 24_000
+    # Shared extraction cache: reuse one fetched page across research runs.
+    # A miss or an expired row simply re-fetches, so the cache never becomes
+    # an authority. Raw HTML is not stored, only extracted text.
+    source_cache_enabled: bool = True
+    source_cache_ttl_days: int = 30
     fetch_timeout_seconds: float = 15.0
     fetch_max_bytes: int = 2_000_000
     fetch_max_redirects: int = 5

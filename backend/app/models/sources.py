@@ -89,6 +89,33 @@ class InputSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     category: Mapped[Category] = relationship()
 
 
+class SourceCacheEntry(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One normalized extraction per canonical URL, shared across research runs.
+
+    The cache is an optimization, never an authority: a miss or an expired row
+    simply re-fetches the page, and reviewers can always see ``fetched_at`` /
+    ``expires_at``. Raw HTML and secrets are never stored here — only the
+    extracted text the Research Brief consumes.
+    """
+
+    __tablename__ = "source_cache_entries"
+    __table_args__ = (
+        UniqueConstraint("canonical_url", name="uq_source_cache_entries_canonical_url"),
+        Index("ix_source_cache_entries_expires_at", "expires_at"),
+    )
+
+    canonical_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(500))
+    extracted_text: Mapped[str | None] = mapped_column(Text)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    provider: Mapped[str] = mapped_column(String(32), default="research", nullable=False)
+    extraction_method: Mapped[str | None] = mapped_column(String(64))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    raw_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, default=dict, nullable=False)
+
+
 class CategoryDiscoverySetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Per-category automated discovery configuration."""
 
@@ -157,5 +184,6 @@ __all__ = [
     "CategoryDiscoverySetting",
     "InputSource",
     "RssFeed",
+    "SourceCacheEntry",
     "SourceDiscoveryRun",
 ]

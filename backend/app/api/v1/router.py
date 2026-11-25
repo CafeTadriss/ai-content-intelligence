@@ -21,6 +21,7 @@ from app.api.v1 import (
     research,
     selections,
     source_discovery,
+    sources,
     tools,
     visual,
     workflows,
@@ -37,6 +38,7 @@ api_router.include_router(monitoring.router)
 api_router.include_router(tools.router)
 api_router.include_router(workflows.router)
 api_router.include_router(inputs.router)
+api_router.include_router(sources.router)
 api_router.include_router(source_discovery.router)
 api_router.include_router(approvals.router)
 api_router.include_router(opportunities.router)
