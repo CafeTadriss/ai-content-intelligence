@@ -32,6 +32,23 @@ def test_writer_config_exposes_independent_prompts(client: TestClient) -> None:
         assert writer["prompt_version"] == 1
 
 
+def test_writer_config_exposes_search_strategy_without_secrets(client: TestClient) -> None:
+    response = client.get("/api/v1/writer-config")
+    assert response.status_code == 200
+    search = response.json()["search"]
+
+    assert search["primary_provider"] == "tavily"
+    assert search["fallback_provider"] == "duckduckgo"
+    assert search["strategy"] == "primary_then_fallback"
+    assert search["max_credits_per_run"] == 20
+    # The test environment has no key: the effective chain must say so and no
+    # secret material may appear anywhere in the payload.
+    assert search["tavily_configured"] is False
+    assert search["effective_primary_provider"] == "duckduckgo"
+    assert search["effective_fallback_provider"] is None
+    assert "api_key" not in search
+
+
 def test_full_content_api_flow(client: TestClient, approved_cycle) -> None:
     cycle_id = approved_cycle.cycle.id
 

@@ -38,7 +38,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
 
     # Discovery
-    discovery_provider: Literal["duckduckgo"] = "duckduckgo"
+    # ``discovery_provider`` is the legacy label used by keyword target sources.
+    # Actual search selection is driven by the ``search_*`` settings below.
+    discovery_provider: Literal["duckduckgo", "tavily"] = "duckduckgo"
     discovery_results_per_keyword: int = 5
     discovery_target_ai: int = 30
     discovery_target_academic: int = 30
@@ -49,6 +51,19 @@ class Settings(BaseSettings):
     search_timeout_seconds: float = 15.0
     search_region: str = "wt-wt"
     search_safesearch: str = "moderate"
+
+    # Search strategy: Tavily is the primary provider, DuckDuckGo the fallback.
+    # Providers are never called in parallel: the fallback only runs after the
+    # primary fails, returns nothing, or the per-run credit budget is spent.
+    # The API key is secret and must never be logged or returned by an endpoint.
+    tavily_api_key: SecretStr | None = None
+    tavily_base_url: str = "https://api.tavily.com"
+    tavily_timeout_seconds: float = 20.0
+    tavily_search_depth: Literal["basic", "advanced"] = "basic"
+    search_primary_provider: Literal["tavily", "duckduckgo"] = "tavily"
+    search_fallback_provider: Literal["tavily", "duckduckgo", "none"] = "duckduckgo"
+    search_provider_strategy: Literal["primary_then_fallback", "primary_only"] = "primary_then_fallback"
+    search_max_credits_per_run: int = 20
 
     # YouTube (the API key is secret and must never be logged or returned)
     youtube_api_key: SecretStr | None = None

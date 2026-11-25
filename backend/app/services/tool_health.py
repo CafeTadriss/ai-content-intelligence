@@ -25,6 +25,7 @@ HealthStatus = Literal["ok", "degraded", "unavailable", "not_configured"]
 
 TOOL_NAMES = {
     "youtube": "یوتیوب",
+    "tavily": "جست‌وجوی وب (Tavily)",
     "duckduckgo": "جست‌وجوی وب (DuckDuckGo)",
     "rss": "فید RSS",
     "mcp": "سرور MCP",
@@ -61,6 +62,7 @@ class ToolHealthService:
     def build(self, *, live: bool = False) -> dict[str, Any]:
         checks = [
             self._youtube(live),
+            self._tavily(live),
             self._duckduckgo(live),
             self._rss(live),
             self._mcp(),
@@ -131,8 +133,62 @@ class ToolHealthService:
                 metadata={"configured": True},
             )
 
+    def _tavily(self, live: bool) -> ToolHealth:
+        from app.providers.search import tavily_configured
+        from app.providers.search.tavily import TavilySearchProvider
+
+        configured = tavily_configured(self.settings)
+        primary = self.settings.search_primary_provider
+        if not configured:
+            return ToolHealth(
+                key="tavily",
+                status="not_configured",
+                detail="کلید API Tavily تنظیم نشده است؛ جست‌وجو روی DuckDuckGo انجام می‌شود.",
+                metadata={"configured": False, "primary_provider": primary},
+            )
+        if not live:
+            return ToolHealth(
+                key="tavily",
+                status="ok",
+                detail="کلید API Tavily تنظیم است.",
+                metadata={
+                    "configured": True,
+                    "primary_provider": primary,
+                    "base_url": self.settings.tavily_base_url,
+                    "search_depth": self.settings.tavily_search_depth,
+                },
+            )
+
+        started = time.perf_counter()
+        try:
+            key = self.settings.tavily_api_key
+            provider = TavilySearchProvider(
+                api_key=key.get_secret_value() if key is not None else "",
+                base_url=self.settings.tavily_base_url,
+                timeout_seconds=self.settings.tavily_timeout_seconds,
+                search_depth=self.settings.tavily_search_depth,
+            )
+            results = provider.search("هوش مصنوعی", max_results=1, language="fa")
+            elapsed = round((time.perf_counter() - started) * 1000, 2)
+            return ToolHealth(
+                key="tavily",
+                status="ok" if results else "degraded",
+                detail="جست‌وجوی آزمایشی پاسخ داد." if results else "پاسخ خالی برگشت.",
+                latency_ms=elapsed,
+                metadata={"configured": True, "results": len(results)},
+            )
+        except Exception as exc:  # pragma: no cover - depends on the network
+            elapsed = round((time.perf_counter() - started) * 1000, 2)
+            return ToolHealth(
+                key="tavily",
+                status="unavailable",
+                detail=f"جست‌وجوی آزمایشی Tavily ناموفق بود: {str(exc)[:180]}",
+                latency_ms=elapsed,
+                metadata={"configured": True, "reason": getattr(exc, "reason", None)},
+            )
+
     def _duckduckgo(self, live: bool) -> ToolHealth:
-        from app.providers.search import build_search_provider
+        from app.providers.search.duckduckgo import DuckDuckGoSearchProvider
 
         proxy = bool(self.settings.search_proxy_url.strip())
         if not live:
@@ -141,7 +197,8 @@ class ToolHealthService:
                 status="ok",
                 detail="ارائه‌دهنده DuckDuckGo فعال است.",
                 metadata={
-                    "provider": self.settings.discovery_provider,
+                    "provider": "duckduckgo",
+                    "fallback_provider": self.settings.search_fallback_provider,
                     "region": self.settings.search_region,
                     "proxy": proxy,
                 },
@@ -149,7 +206,13 @@ class ToolHealthService:
 
         started = time.perf_counter()
         try:
-            provider = build_search_provider(self.settings)
+            provider = DuckDuckGoSearchProvider(
+                timeout_seconds=self.settings.search_timeout_seconds,
+                region=self.settings.search_region,
+                safesearch=self.settings.search_safesearch,
+                user_agent=self.settings.fetch_user_agent,
+                proxy_url=self.settings.search_proxy_url,
+            )
             results = provider.search("هوش مصنوعی", max_results=1, language="fa")
             elapsed = round((time.perf_counter() - started) * 1000, 2)
             return ToolHealth(

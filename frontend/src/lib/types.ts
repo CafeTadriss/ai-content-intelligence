@@ -373,12 +373,26 @@ export interface WriterConfig {
   prompt_files: PromptFile[];
 }
 
+export interface SearchConfig {
+  primary_provider: string;
+  fallback_provider: string | null;
+  strategy: string;
+  max_credits_per_run: number;
+  tavily_configured: boolean;
+  tavily_base_url: string;
+  tavily_search_depth: string;
+  duckduckgo_region: string;
+  effective_primary_provider: string;
+  effective_fallback_provider: string | null;
+}
+
 export interface WriterConfigPage {
   provider: string;
   model: string;
   shared_prompt_files: PromptFile[];
   writers: WriterConfig[];
   limits: Record<string, number>;
+  search: SearchConfig;
 }
 
 export interface RuntimeLimits {

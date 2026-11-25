@@ -32,6 +32,7 @@ from app.providers.fetch.safe_http import FetchError, SafeWebFetcher
 from app.providers.llm.base import LLMProvider
 from app.providers.llm.client import StructuredLLMClient
 from app.providers.rss.reader import HttpFeedReader
+from app.providers.search.service import provider_stats
 from app.providers.youtube.data_api import YouTubeDataApiProvider
 from app.repositories.catalog import CourseRepository
 from app.repositories.discovery import (
@@ -265,7 +266,11 @@ class ResearchService:
         )
         workflow.progress = 100
         workflow.completed_at = datetime.now(UTC)
-        workflow.extra_metadata = result.counts
+        metadata: dict[str, Any] = dict(result.counts)
+        search_stats = provider_stats(self.search_provider)
+        if search_stats:
+            metadata["search"] = search_stats
+        workflow.extra_metadata = metadata
         self.db.commit()
         return result
 

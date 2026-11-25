@@ -27,9 +27,11 @@ os.environ.setdefault("DISCOVERY_REQUEST_DELAY_SECONDS", "0")
 # The repo-root .env may carry a real YOUTUBE_API_KEY for manual live runs.
 # The suite must never call the network, and a process-env value beats the
 # .env file in pydantic-settings, so force it empty here. The same applies to
-# the image-provider variables (IMAGE_*), whose presence would otherwise turn
-# the "no provider configured" tests into real HTTP calls.
+# the image-provider variables (IMAGE_*) and to TAVILY_API_KEY, whose presence
+# would otherwise turn the "no provider configured" tests into real (paid)
+# HTTP calls.
 os.environ["YOUTUBE_API_KEY"] = ""
+os.environ["TAVILY_API_KEY"] = ""
 os.environ["IMAGE_PROVIDER_TYPE"] = "openai_images"
 os.environ["IMAGE_API_KEY"] = ""
 os.environ["IMAGE_PROVIDER_BASE_URL"] = ""

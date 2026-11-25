@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, SectionCard, StatCard } from "@/components/ui";
 import { apiGet, apiPost, apiPut, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CATEGORY_LABELS, faNumber, labelOf } from "@/lib/format";
-import type { ImageProviderConfig, PromptFile, RuntimeLimits, WriterConfig, WriterConfigPage } from "@/lib/types";
+import type { ImageProviderConfig, PromptFile, RuntimeLimits, SearchConfig, WriterConfig, WriterConfigPage } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 import type { ResourceState } from "@/lib/use-api";
 
@@ -52,6 +52,8 @@ export default function WriterConfigPage() {
       </div>
 
       <LimitsEditor limits={limits} />
+
+      <SearchProviderSettings search={data.search} />
 
       <ImageProviderSettings />
 
@@ -218,6 +220,85 @@ function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
             </Field>
           );
         })}
+      </div>
+    </SectionCard>
+  );
+}
+
+const SEARCH_PROVIDER_LABELS: Record<string, string> = {
+  tavily: "Tavily",
+  duckduckgo: "DuckDuckGo",
+  none: "بدون پشتیبان",
+};
+
+const SEARCH_STRATEGY_LABELS: Record<string, string> = {
+  primary_then_fallback: "اصلی، سپس پشتیبان",
+  primary_only: "فقط ارائه‌دهنده اصلی",
+};
+
+function SearchProviderSettings({ search }: { search: SearchConfig }) {
+  return (
+    <SectionCard
+      title="جست‌وجوی وب"
+      description="Tavily ارائه‌دهنده اصلی است و DuckDuckGo فقط در صورت خطا، پاسخ خالی یا اتمام سهمیه، جایگزین می‌شود."
+    >
+      <InlineAlert tone="info" title="پیکربندی از متغیرهای محیطی">
+        کلید Tavily فقط از <span className="mono">TAVILY_API_KEY</span> خوانده می‌شود و هرگز نمایش، لاگ یا بازگردانده نمی‌شود.
+        سایر تنظیمات: <span className="mono">SEARCH_PRIMARY_PROVIDER</span>،{" "}
+        <span className="mono">SEARCH_FALLBACK_PROVIDER</span>،{" "}
+        <span className="mono">SEARCH_PROVIDER_STRATEGY</span> و{" "}
+        <span className="mono">SEARCH_MAX_CREDITS_PER_RUN</span>.
+      </InlineAlert>
+      <div className="table-wrap">
+        <table className="data-table">
+          <tbody>
+            <tr>
+              <th>ارائه‌دهنده اصلی (تنظیم‌شده)</th>
+              <td>{labelOf(SEARCH_PROVIDER_LABELS, search.primary_provider)}</td>
+            </tr>
+            <tr>
+              <th>ارائه‌دهنده اصلی (مؤثر)</th>
+              <td>
+                {labelOf(SEARCH_PROVIDER_LABELS, search.effective_primary_provider)}
+                {!search.tavily_configured && search.primary_provider === "tavily" ? (
+                  <span className="muted small"> — کلید Tavily تنظیم نشده؛ به DuckDuckGo کاهش یافته</span>
+                ) : null}
+              </td>
+            </tr>
+            <tr>
+              <th>ارائه‌دهنده پشتیبان (مؤثر)</th>
+              <td>
+                {search.effective_fallback_provider
+                  ? labelOf(SEARCH_PROVIDER_LABELS, search.effective_fallback_provider)
+                  : "—"}
+              </td>
+            </tr>
+            <tr>
+              <th>راهبرد</th>
+              <td>{labelOf(SEARCH_STRATEGY_LABELS, search.strategy)}</td>
+            </tr>
+            <tr>
+              <th>سقف اعتبار Tavily در هر اجرا</th>
+              <td className="mono">{faNumber(search.max_credits_per_run)}</td>
+            </tr>
+            <tr>
+              <th>وضعیت کلید Tavily</th>
+              <td>
+                <Badge tone={search.tavily_configured ? "green" : "amber"}>
+                  {search.tavily_configured ? "تنظیم شده" : "تنظیم نشده"}
+                </Badge>
+              </td>
+            </tr>
+            <tr>
+              <th>عمق جست‌وجوی Tavily</th>
+              <td className="mono">{search.tavily_search_depth}</td>
+            </tr>
+            <tr>
+              <th>ناحیه DuckDuckGo</th>
+              <td className="mono">{search.duckduckgo_region}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </SectionCard>
   );

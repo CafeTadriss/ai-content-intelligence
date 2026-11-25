@@ -75,8 +75,8 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 6 | Automate only low-risk orchestration | 🟡 auto-advance covers research only | `workflows.py` | 6 |
 | 7 | Preserve persisted runtime settings exactly | ✅ 16 keys in `runtime_settings` | `runtime_settings.py` | all |
 | 8 | No hard-coded counts; admin-editable | 🟡 12/16 keys exposed by `PUT /writer-config/limits` | `api/v1/writer_config.py` | 9 |
-| 9 | Tavily primary search (native API), DuckDuckGo fallback | ❌ DuckDuckGo only | `providers/search/` | 3 |
-| 10 | Never call all providers automatically; record fallback reason | ❌ | `providers/search/` | 3 |
+| 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
+| 10 | Never call all providers automatically; record fallback reason | ✅ ordered chain, reason on each result | `providers/search/service.py` | 3 ✅ |
 | 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | 🟡 deep research exists; no cache/gap loop | `services/research.py` | 5 |
 | 12 | Unified tool registry/MCP with metadata | 🟡 MCP has 6 tools, no registry | `app/mcp/` | 4 |
 | 13 | Structured tool-execution logging (no secrets) | ❌ | new `tool_executions` | 4 |
@@ -201,11 +201,12 @@ Relevant seams:
 ### 3.7 Search
 
 * `providers/search/base.py`: `SearchResult(title, url, snippet, provider, metadata)`.
-* Factory supports **only** `duckduckgo`; `discovery_provider` is typed
-  `Literal["duckduckgo"]`.
-* Tavily API key exists only in gitignored root `api_key.txt`
-  (`tavily = tvly-…`). It must move to `.env` as `TAVILY_API_KEY` when Phase 3
-  starts, and never be committed or logged.
+* Factory returns a `SearchService` chain: **Tavily primary, DuckDuckGo
+  fallback** (Phase 3). With no `TAVILY_API_KEY` the chain degrades to
+  DuckDuckGo-only, exactly as before.
+* The key lives in the gitignored root `.env` (`TAVILY_API_KEY`); it is a
+  `SecretStr`, never logged, never returned by an endpoint (only
+  `tavily_configured` is exposed).
 
 ### 3.8 Research
 
@@ -566,8 +567,8 @@ bookmarks and tests keep working.
 
 * Expose all 16 runtime settings (including `*_target_default`), grouped by
   stage, with bounds from `LIMIT_BOUNDS`.
-* Additive search settings (primary/fallback/strategy/credit cap) once Phase 3
-  lands.
+* Additive search settings exposed read-only (primary/fallback/strategy/
+  credit cap + key status) — done in Phase 3 via `GET /writer-config`.
 * Image providers section for Super-Admin (CRUD + test + default).
 
 ### 9.5 Verification
@@ -1068,7 +1069,7 @@ overview endpoint.
 | 0 — Baseline & safety net | DONE | 2026-11-25 | Plan created; `TAVILY_API_KEY` placeholder added to `.env.example`; full suite **413 passed** (201s) |
 | 1 — Unified navigation & cycle UX shell | DONE | 2026-11-25 | Sidebar consolidated (`/cycles`, `/sources`), publishing renamed, grouped cycle tabs, `/sources` shell; `typecheck` + `build` green |
 | 2 — Unified Source Registry | DONE | 2026-11-25 | Registry FKs + extraction cache, find-or-create convergence, `/sources` API/page; **419 passed**; `typecheck`+`build` green |
-| 3 — Tavily primary + DDG fallback | NOT_STARTED | — | — |
+| 3 — Tavily primary + DDG fallback | DONE | 2026-11-25 | `SearchService` chain (no fan-out), Tavily provider + budget, fallback metadata, tool health, settings UI; **446 passed**; live stack verified |
 | 4 — Tool registry + execution logging | NOT_STARTED | — | — |
 | 5 — Smart progressive research | NOT_STARTED | — | — |
 | 6 — Policy orchestration + parallel generation | NOT_STARTED | — | — |
@@ -1083,5 +1084,34 @@ overview endpoint.
 * Migration head: `a7b8c9d0e1f2`
 * Backend tests: **413 passed in 201.48s** (2026-11-25)
   `DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test .venv/bin/pytest -q`
-* Latest full run (after Phase 2): **419 passed in 200.27s** (2026-11-25)
+* Latest full run (after Phase 3): **446 passed in 340.86s** (2026-11-25)
 * Frontend: `npm run typecheck` and `npm run build` **green** (2026-11-25), `/sources` included in the route list
+
+### Phase 3 record (2026-11-25)
+
+* Backend: `providers/search/tavily.py` (native REST, bearer auth, classified
+  errors), `providers/search/service.py` (`SearchService`: ordered chain, no
+  fan-out, per-run credit budget, `fallback_reason` on every result),
+  factory now returns `SearchService` and degrades to DuckDuckGo-only when
+  `TAVILY_API_KEY` is absent.
+* Settings: `TAVILY_API_KEY` (SecretStr), `TAVILY_BASE_URL`,
+  `TAVILY_TIMEOUT_SECONDS`, `TAVILY_SEARCH_DEPTH`,
+  `SEARCH_PRIMARY_PROVIDER`, `SEARCH_FALLBACK_PROVIDER`,
+  `SEARCH_PROVIDER_STRATEGY`, `SEARCH_MAX_CREDITS_PER_RUN`.
+* Provenance: `TopicSource.source_metadata` and `InputSource` rows carry
+  `search_provider` / `search_fallback` / `search_fallback_reason`; discovery
+  and research workflow metadata gained a `search` summary (credits used,
+  fallback count, last reason).
+* Tool health: new `tavily` entry (configuration-only by default, one probe
+  with `live=true`); `duckduckgo` now probes DuckDuckGo directly.
+* API/UI: `GET /writer-config` includes a read-only `search` block (no key
+  material — only `tavily_configured`); settings page shows the effective
+  chain.
+* Activation: `TAVILY_API_KEY` moved from gitignored `api_key.txt` into the
+  gitignored root `.env`; Docker stack rebuilt; live check showed
+  `tavily_configured: true`, effective chain `tavily → duckduckgo`, and
+  `GET /api/v1/writer-config` returns no key field.
+* Tests: `test_tavily_provider.py` (7 tests, `httpx.MockTransport` only — no
+  real network), `test_search_fallback.py` (12 tests, fake providers),
+  updated `test_tool_health_reports_every_tool` (8 tools) and conftest
+  (`TAVILY_API_KEY` forced empty for the suite).

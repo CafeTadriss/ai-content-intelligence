@@ -160,6 +160,7 @@ def test_tool_health_reports_every_tool(db) -> None:
 
     assert set(tools) == {
         "youtube",
+        "tavily",
         "duckduckgo",
         "rss",
         "mcp",
@@ -170,4 +171,6 @@ def test_tool_health_reports_every_tool(db) -> None:
     assert tools["database"]["status"] == "ok"
     assert tools["mcp"]["status"] == "ok"
     assert tools["duckduckgo"]["status"] == "ok"
-    assert health["summary"]["total"] == 7
+    # No key in the test environment: Tavily is reported, not silently hidden.
+    assert tools["tavily"]["status"] == "not_configured"
+    assert health["summary"]["total"] == 8

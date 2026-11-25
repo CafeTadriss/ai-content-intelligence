@@ -49,12 +49,56 @@ class WriterConfigRead(BaseModel):
     prompt_files: list[PromptFileRead]
 
 
+class SearchConfigRead(BaseModel):
+    """Read-only view of the search strategy.
+
+    The Tavily key is never returned; only ``tavily_configured`` is exposed.
+    Effective values reflect the factory decision, so a missing key shows
+    DuckDuckGo as the effective primary instead of a misleading Tavily label.
+    """
+
+    primary_provider: str
+    fallback_provider: str | None
+    strategy: str
+    max_credits_per_run: int
+    tavily_configured: bool
+    tavily_base_url: str
+    tavily_search_depth: str
+    duckduckgo_region: str
+    effective_primary_provider: str
+    effective_fallback_provider: str | None
+
+
+def _search_config(settings) -> SearchConfigRead:  # type: ignore[no-untyped-def]
+    from app.providers.search import build_search_provider, tavily_configured
+
+    provider = build_search_provider(settings)
+    primary = getattr(provider, "primary", None)
+    fallback = getattr(provider, "fallback", None)
+    return SearchConfigRead(
+        primary_provider=settings.search_primary_provider,
+        fallback_provider=(
+            None if settings.search_fallback_provider == "none" else settings.search_fallback_provider
+        ),
+        strategy=settings.search_provider_strategy,
+        max_credits_per_run=settings.search_max_credits_per_run,
+        tavily_configured=tavily_configured(settings),
+        tavily_base_url=settings.tavily_base_url,
+        tavily_search_depth=settings.tavily_search_depth,
+        duckduckgo_region=settings.search_region,
+        effective_primary_provider=getattr(primary, "name", settings.search_primary_provider),
+        effective_fallback_provider=getattr(fallback, "name", None),
+    )
+
+
 class WriterConfigPage(BaseModel):
     provider: str
     model: str
     shared_prompt_files: list[PromptFileRead]
     writers: list[WriterConfigRead]
     limits: dict[str, int]
+    search: SearchConfigRead
+
 
 
 class RuntimeLimitsRead(BaseModel):
@@ -128,6 +172,7 @@ def get_writer_config(db: Annotated[Session, Depends(get_db)]) -> WriterConfigPa
         shared_prompt_files=shared,
         writers=writers,
         limits=limits,
+        search=_search_config(settings),
     )
 
 

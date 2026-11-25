@@ -28,6 +28,7 @@ from app.models.enums import (
 from app.models.sources import InputSource
 from app.models.workflow import WorkflowRun
 from app.providers.search.base import SearchProvider, SearchResult
+from app.providers.search.service import provider_stats
 from app.repositories.catalog import CategoryRepository, CourseRepository, KeywordRepository
 from app.repositories.discovery import (
     DiscoveryCycleRepository,
@@ -97,6 +98,7 @@ class DiscoveryResult:
     categories: list[CategoryDiscoveryStats] = field(default_factory=list)
     topics_scored: int = 0
     error: str | None = None
+    search: dict[str, Any] = field(default_factory=dict)
 
     @property
     def total_discovered(self) -> int:
@@ -111,12 +113,15 @@ class DiscoveryResult:
         return any(category.shortage > 0 for category in self.categories)
 
     def as_metadata(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "categories": [category.as_dict() for category in self.categories],
             "total_discovered": self.total_discovered,
             "total_target": self.total_target,
             "topics_scored": self.topics_scored,
         }
+        if self.search:
+            payload["search"] = self.search
+        return payload
 
 
 class DiscoveryService:
@@ -210,6 +215,10 @@ class DiscoveryService:
                 result.status = DiscoveryCycleStatus.PARTIAL.value
             else:
                 result.status = DiscoveryCycleStatus.COMPLETED.value
+
+            # Provider/fallback/credit summary for the run, visible in
+            # monitoring. Plain providers (tests) simply produce no entry.
+            result.search = provider_stats(self.search_provider)
 
             cycle.status = result.status
             cycle.completed_at = datetime.now(UTC)
