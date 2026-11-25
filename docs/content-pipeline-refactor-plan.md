@@ -78,8 +78,8 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
 | 10 | Never call all providers automatically; record fallback reason | ✅ ordered chain, reason on each result | `providers/search/service.py` | 3 ✅ |
 | 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | 🟡 deep research exists; no cache/gap loop | `services/research.py` | 5 |
-| 12 | Unified tool registry/MCP with metadata | 🟡 MCP has 6 tools, no registry | `app/mcp/` | 4 |
-| 13 | Structured tool-execution logging (no secrets) | ❌ | new `tool_executions` | 4 |
+| 12 | Unified tool registry/MCP with metadata | ✅ 9 ToolSpecs, MCP logged | `app/tools/registry.py`, `app/mcp/` | 4 ✅ |
+| 13 | Structured tool-execution logging (no secrets) | ✅ `tool_executions` + redaction | `app/tools/executions.py` | 4 ✅ |
 | 14 | Image workflow A: prompt + manual upload | ✅ | `services/visual.py`, `providers/images/` | 7 |
 | 15 | Image workflow B: in-site AI generation, Super-Admin config | 🟡 provider row exists; UI/credential management incomplete | `models/settings.py`, `/visual/*`, `/admin` | 7 |
 | 16 | Content types: Telegram post, Blog article, Reels script, YouTube script only | ✅ | `models/enums.py` (`ContentChannel`) | 8 |
@@ -569,6 +569,8 @@ bookmarks and tests keep working.
   stage, with bounds from `LIMIT_BOUNDS`.
 * Additive search settings exposed read-only (primary/fallback/strategy/
   credit cap + key status) — done in Phase 3 via `GET /writer-config`.
+* Admin dashboard tab «ابزارها» (Phase 4): tool registry table with
+  configured-status, plus the filterable/paged execution log.
 * Image providers section for Super-Admin (CRUD + test + default).
 
 ### 9.5 Verification
@@ -1070,7 +1072,7 @@ overview endpoint.
 | 1 — Unified navigation & cycle UX shell | DONE | 2026-11-25 | Sidebar consolidated (`/cycles`, `/sources`), publishing renamed, grouped cycle tabs, `/sources` shell; `typecheck` + `build` green |
 | 2 — Unified Source Registry | DONE | 2026-11-25 | Registry FKs + extraction cache, find-or-create convergence, `/sources` API/page; **419 passed**; `typecheck`+`build` green |
 | 3 — Tavily primary + DDG fallback | DONE | 2026-11-25 | `SearchService` chain (no fan-out), Tavily provider + budget, fallback metadata, tool health, settings UI; **446 passed**; live stack verified |
-| 4 — Tool registry + execution logging | NOT_STARTED | — | — |
+| 4 — Tool registry + execution logging | DONE | 2026-11-25 | `app/tools/*` registry+logger, `tool_executions` migration `c8d9e0f1a2b3`, `GET /tools` + `/tools/executions`, monitoring `tools` block, admin "ابزارها" tab, ToolTimeline; **455 passed**; ruff clean; `typecheck`+`build` green |
 | 5 — Smart progressive research | NOT_STARTED | — | — |
 | 6 — Policy orchestration + parallel generation | NOT_STARTED | — | — |
 | 7 — Image workflow A + B admin | NOT_STARTED | — | — |
@@ -1084,7 +1086,7 @@ overview endpoint.
 * Migration head: `a7b8c9d0e1f2`
 * Backend tests: **413 passed in 201.48s** (2026-11-25)
   `DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test .venv/bin/pytest -q`
-* Latest full run (after Phase 3): **446 passed in 340.86s** (2026-11-25)
+* Latest full run (after Phase 4): **455 passed in 234.50s** (2026-11-25)
 * Frontend: `npm run typecheck` and `npm run build` **green** (2026-11-25), `/sources` included in the route list
 
 ### Phase 3 record (2026-11-25)
@@ -1115,3 +1117,46 @@ overview endpoint.
   real network), `test_search_fallback.py` (12 tests, fake providers),
   updated `test_tool_health_reports_every_tool` (8 tools) and conftest
   (`TAVILY_API_KEY` forced empty for the suite).
+
+### Phase 4 record (2026-11-25)
+
+* Registry: `app/tools/registry.py` declares 9 `ToolSpec`s with stable keys —
+  `web_search`, `youtube_search`, `youtube_lookup`, `rss_fetch`, `web_fetch`,
+  `content_extract`, `llm_generate`, `image_generate`, `telegram_publish` —
+  each with area, provider, `requires_config`, capabilities; `as_dict()` is the
+  API contract for `GET /tools` (plus a derived `configured` flag).
+* Execution log: `app/tools/executions.py` — `ToolContext` (workflow/cycle/
+  topic/agent attribution) and `ToolExecutionLogger.execute()` which times the
+  call, redacts secret-shaped keys, bounds input/output summaries (200 chars /
+  10 items), and writes via its own short-lived `SessionLocal` session so
+  caller rollbacks cannot erase audit rows; logger never raises (defensive
+  except + `logger.exception` → `tool_execution_log_failed`).
+* Model/migration: `app/models/tools.py` (`ToolExecution`, UUID PK via
+  `UUIDPrimaryKeyMixin` — a missing mixin initially produced a String PK);
+  migration `c8d9e0f1a2b3` is the new head. Repository
+  `app/repositories/tool_executions.py` provides filtered paging.
+* API: `GET /api/v1/tools` (descriptors + `configured`) and
+  `GET /api/v1/tools/executions` (`require_editor`; filters: tool, status,
+  workflow, cycle, limit/offset).
+* Instrumentation (one row per external call): discovery web search;
+  research web search, page fetch, content extract, RSS fetch, YouTube search
+  (including a fixed latent `NameError` — `_candidates_from_youtube` now
+  really receives `workflow=`), and LLM brief generation (`_build_brief` now
+  threads `workflow` through). MCP handlers log as `agent="mcp"` with tool
+  names unchanged (`search_web`, `search_youtube`, `lookup_youtube`,
+  `fetch_rss`, `add_input_source`). `image_generate` / `telegram_publish` are
+  registered but intentionally not instrumented yet — they light up in
+  Phases 6/7 where they are implemented.
+* Monitoring: response gained a `tools` block (total, per-tool summary, recent
+  50); cycle monitoring page renders a `ToolTimeline` section; admin dashboard
+  gained a fifth tab «ابزارها» (`tool-registry-panel.tsx`: registry table +
+  filterable/paged executions log).
+* Tests: `tests/test_tool_registry.py` — 9 tests (registry contract, redaction
+  bounds, success/failure attribution with real FK rows, re-raise semantics,
+  discovery per-query rows, research RSS attribution, stable MCP names via
+  in-memory FastMCP `Client`, MCP failure logging without network, tools API).
+  Lesson learned: fabricated UUIDs are rejected by FK constraints —
+  attribution tests must create real workflow/cycle rows.
+* Verification: `ruff check app/ tests/` clean (also fixed 3 pre-existing
+  Phase-2 lint leftovers); targeted tests 37 passed; full suite **455 passed
+  in 234.50s**; `npm run typecheck` + `npm run build` green.

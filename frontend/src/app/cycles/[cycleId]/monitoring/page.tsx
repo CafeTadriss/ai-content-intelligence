@@ -8,7 +8,7 @@ import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHea
 import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet } from "@/lib/api";
 import { faDate, faNumber, labelOf, STATUS_LABELS, statusTone, workflowTypeLabel } from "@/lib/format";
-import type { CycleMonitoring } from "@/lib/types";
+import type { CycleMonitoring, ToolLogSummary } from "@/lib/types";
 import { usePolling, useResource } from "@/lib/use-api";
 
 const STAGE_TONE: Record<string, "green" | "amber" | "red" | "sky" | "neutral"> = {
@@ -112,6 +112,8 @@ export default function MonitoringPage() {
 
       <PipelineTracePanel trace={data.trace} />
 
+      <ToolTimeline tools={data.tools} />
+
       <div className="grid-two">
         <SectionCard title="خطاها" description="آخرین خطاهای ثبت‌شده به‌تفکیک مرحله">
           {data.errors.length === 0 ? (
@@ -172,8 +174,109 @@ export default function MonitoringPage() {
   );
 }
 
-function stageDetailLabel(key: string): string {
-  const labels: Record<string, string> = {
+const TOOL_TITLE_LABELS: Record<string, string> = {
+  web_search: "جست‌وجوی وب",
+  youtube_search: "جست‌وجوی یوتیوب",
+  youtube_lookup: "اطلاعات یوتیوب",
+  rss_fetch: "فید RSS",
+  web_fetch: "دریافت صفحه",
+  content_extract: "استخراج متن",
+  llm_generate: "مدل زبانی",
+  image_generate: "تولید تصویر",
+  telegram_publish: "انتشار تلگرام",
+};
+
+function toolLabel(key: string): string {
+  return TOOL_TITLE_LABELS[key] ?? key;
+}
+
+function primaryInputValue(summary: Record<string, unknown>): string {
+  const candidate =
+    summary.query ??
+    summary.url ??
+    summary.feed_url ??
+    (typeof summary.task === "string" ? summary.task : null);
+  return typeof candidate === "string" && candidate ? candidate : "—";
+}
+
+function ToolTimeline({ tools }: { tools: ToolLogSummary }) {
+  const recent = tools?.recent ?? [];
+  const summary = tools?.summary ?? [];
+  return (
+    <SectionCard
+      title="خط زمانی ابزارها"
+      description={`یک ردیف برای هر فراخوانی بیرونی این چرخه (${faNumber(tools?.total ?? 0)} فراخوانی ثبت‌شده)`}
+    >
+      {summary.length > 0 ? (
+        <div className="health-summary">
+          {summary.map((item) => (
+            <span
+              key={item.tool}
+              className={`health-pill ${item.failed > 0 ? "tone-red" : "tone-green"}`}
+              title={`حداکثر مدت: ${item.max_duration_ms ? `${item.max_duration_ms}ms` : "—"}`}
+            >
+              {toolLabel(item.tool)}: {faNumber(item.calls)}
+              {item.failed > 0 ? ` (${faNumber(item.failed)} ناموفق)` : ""}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {recent.length === 0 ? (
+        <EmptyState
+          title="فراخوانی ابزاری ثبت نشده"
+          description="با اجرای کشف یا پژوهش، هر فراخوانی بیرونی این‌جا ثبت می‌شود."
+        />
+      ) : (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>زمان</th>
+                <th>ابزار</th>
+                <th>ارائه‌دهنده</th>
+                <th>عامل</th>
+                <th>ورودی</th>
+                <th>مدت</th>
+                <th>وضعیت</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recent.map((row) => (
+                <tr key={row.id}>
+                  <td className="small">{faDate(row.created_at)}</td>
+                  <td>{toolLabel(row.tool)}</td>
+                  <td className="small mono">{row.provider ?? "—"}</td>
+                  <td className="small">{row.agent ?? "—"}</td>
+                  <td className="small mono" dir="ltr">
+                    {primaryInputValue(row.input_summary)}
+                  </td>
+                  <td className="small mono">
+                    {row.duration_ms != null ? `${faNumber(Math.round(row.duration_ms))}ms` : "—"}
+                  </td>
+                  <td>
+                    {row.status === "failed" ? (
+                      <Badge tone="red" >{row.error ? "خطا" : "ناموفق"}</Badge>
+                    ) : (
+                      <Badge tone="green">موفق</Badge>
+                    )}
+                    {row.error ? (
+                      <p className="tiny muted" dir="ltr">
+                        {row.error.slice(0, 120)}
+                      </p>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function stageDetailLabel(key: string): string {  const labels: Record<string, string> = {
     topics: "موضوع",
     target: "هدف",
     approved: "تأییدشده",

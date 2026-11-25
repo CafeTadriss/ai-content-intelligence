@@ -48,6 +48,7 @@ from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
 from app.services.source_registry import SourceRegistryService
 from app.services.topic_processing import normalize_text
 from app.shared.urls import normalize_url, sha256_hex
+from app.tools.executions import ToolContext, ToolExecutionLogger
 
 logger = logging.getLogger(__name__)
 
@@ -207,8 +208,18 @@ class ResearchService:
         self.workflows = WorkflowRunRepository(db)
         self.registry = SourceRegistryService(db)
         self.cache = SourceCacheRepository(db)
+        self.tool_logger = ToolExecutionLogger()
 
     # ------------------------------------------------------------------ public
+
+    def _tool_context(self, topic: Topic | None, workflow: WorkflowRun) -> ToolContext:
+        """Attribution for research tool calls (Phase 4 execution log)."""
+        return ToolContext(
+            workflow_run_id=str(workflow.id),
+            discovery_cycle_id=str(topic.discovery_cycle_id) if topic.discovery_cycle_id else None,
+            topic_id=str(topic.id) if topic is not None else None,
+            agent="research",
+        )
 
     def ensure_cycle_research(
         self, cycle_id: uuid.UUID, workflow: WorkflowRun, *, force: bool = False
@@ -320,7 +331,7 @@ class ResearchService:
                 )
 
             course = self._find_course(topic)
-            draft, response = self._build_brief(topic, evidence, course)
+            draft, response = self._build_brief(topic, evidence, course, workflow=workflow)
             self._validate_citations(draft, evidence)
 
             # Source independence is measured by distinct hostname, not by the
@@ -563,8 +574,34 @@ class ResearchService:
                 }
             else:
                 try:
-                    fetched = self.fetcher.fetch(candidate.url)
-                    extracted = self.extractor.extract(fetched.text, url=fetched.final_url)
+                    # One structured log row per fetch and per extraction
+                    # (Phase 4). The cache path above bypasses both.
+                    fetched = self.tool_logger.execute(
+                        "web_fetch",
+                        self.fetcher.fetch,
+                        candidate.url,
+                        context=self._tool_context(topic, workflow),
+                        provider="safe_http",
+                        input_summary={"url": candidate.url},
+                        output_summary=lambda result: {
+                            "status_code": result.status_code,
+                            "bytes": result.size_bytes,
+                        },
+                    )
+                    extracted = self.tool_logger.execute(
+                        "content_extract",
+                        self.extractor.extract,
+                        fetched.text,
+                        url=fetched.final_url,
+                        context=self._tool_context(topic, workflow),
+                        provider=getattr(self.extractor, "name", "trafilatura"),
+                        input_summary={"url": fetched.final_url, "html_bytes": len(fetched.text)},
+                        output_summary=lambda result: {
+                            "success": result.success,
+                            "method": result.method,
+                            "chars": len(result.text or ""),
+                        },
+                    )
                     if extracted.success and extracted.text.strip():
                         text = extracted.text.strip()[: self.settings.research_max_source_chars]
                         source_row.extracted_text = text
@@ -672,7 +709,7 @@ class ResearchService:
             )
 
         candidates.extend(self._candidates_from_rss_feeds(topic, workflow=workflow))
-        candidates.extend(self._candidates_from_youtube(topic))
+        candidates.extend(self._candidates_from_youtube(topic, workflow=workflow))
         candidates.extend(self._candidates_from_web_search(topic, workflow=workflow))
 
         deduped: list[SourceCandidate] = []
@@ -696,10 +733,20 @@ class ResearchService:
         for query in queries:
             ensure_not_cancelled(self.db, workflow.id)
             try:
-                results = self.search_provider.search(
+                # One structured log row per external search call (Phase 4).
+                results = self.tool_logger.execute(
+                    "web_search",
+                    self.search_provider.search,
                     query,
                     max_results=self.settings.research_search_results_per_query,
                     language=topic.original_keyword.language if topic.original_keyword else None,
+                    context=self._tool_context(topic, workflow),
+                    provider=self._search_result_provider,
+                    input_summary={
+                        "query": query,
+                        "max_results": self.settings.research_search_results_per_query,
+                    },
+                    output_summary=lambda items: {"results": len(items)},
                 )
             except Exception as exc:
                 logger.warning(
@@ -722,6 +769,14 @@ class ResearchService:
                 )
         return candidates
 
+    def _search_result_provider(self, results: list[Any]) -> str | None:
+        if results:
+            metadata = getattr(results[0], "metadata", None) or {}
+            provider = metadata.get("search_provider") if isinstance(metadata, dict) else None
+            if isinstance(provider, str) and provider:
+                return provider
+        return getattr(self.search_provider, "name", None)
+
     def _candidates_from_rss_feeds(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
         """Relevance-filtered candidates from the category's enabled RSS feeds.
 
@@ -743,7 +798,17 @@ class ResearchService:
         for feed in enabled[:5]:
             ensure_not_cancelled(self.db, workflow.id)
             try:
-                fetched = self.feed_reader.fetch(feed.feed_url, max_items=feed.max_items)
+                # One structured log row per feed fetch (Phase 4).
+                fetched = self.tool_logger.execute(
+                    "rss_fetch",
+                    self.feed_reader.fetch,
+                    feed.feed_url,
+                    max_items=feed.max_items,
+                    context=self._tool_context(topic, workflow),
+                    provider="rss",
+                    input_summary={"feed_url": feed.feed_url, "max_items": feed.max_items},
+                    output_summary=lambda result: {"items": len(result.items), "error": bool(result.error)},
+                )
             except Exception as exc:
                 logger.warning(
                     "research_rss_fetch_failed",
@@ -783,7 +848,7 @@ class ResearchService:
         scored.sort(key=lambda pair: (-pair[0], pair[1]))
         return [candidate for _score, _tie, candidate in scored[:cap]]
 
-    def _candidates_from_youtube(self, topic: Topic) -> list[SourceCandidate]:
+    def _candidates_from_youtube(self, topic: Topic, *, workflow: WorkflowRun) -> list[SourceCandidate]:
         """YouTube video candidates via the Data API.
 
         Only runs when ``YOUTUBE_API_KEY`` is configured; failures are isolated
@@ -802,13 +867,25 @@ class ResearchService:
                 timeout_seconds=self.settings.youtube_timeout_seconds,
                 proxy_url=self.settings.youtube_proxy_url or None,
             )
-            video_ids = provider.search_video_ids(
-                query,
-                order="relevance",
-                max_results=cap,
-                relevance_language=topic.original_keyword.language if topic.original_keyword else None,
+
+            def _youtube_call() -> tuple[list[str], dict[str, Any]]:
+                ids = provider.search_video_ids(
+                    query,
+                    order="relevance",
+                    max_results=cap,
+                    relevance_language=topic.original_keyword.language if topic.original_keyword else None,
+                )
+                return ids, (provider.get_videos(ids) if ids else {})
+
+            # One structured log row per YouTube Data API call (Phase 4).
+            video_ids, videos = self.tool_logger.execute(
+                "youtube_search",
+                _youtube_call,
+                context=self._tool_context(topic, workflow),
+                provider="youtube_data_api",
+                input_summary={"query": query, "max_results": cap},
+                output_summary=lambda pair: {"videos": len(pair[1])},
             )
-            videos = provider.get_videos(video_ids) if video_ids else {}
         except Exception as exc:
             logger.warning(
                 "research_youtube_search_failed",
@@ -861,7 +938,7 @@ class ResearchService:
         return evidence
 
     def _build_brief(
-        self, topic: Topic, evidence: list[SourceEvidence], course: dict[str, Any] | None
+        self, topic: Topic, evidence: list[SourceEvidence], course: dict[str, Any] | None, *, workflow: WorkflowRun
     ) -> tuple[ResearchBriefDraft, Any]:
         source_blocks = []
         budget = self.settings.research_prompt_max_chars
@@ -908,32 +985,48 @@ class ResearchService:
             source_count=str(len(source_blocks)),
             source_blocks="\n\n".join(source_blocks),
         )
-        draft, response = self.llm.generate(
-            ResearchBriefDraft,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            prompt_name=RESEARCH_PROMPT_NAME,
-            prompt_version=RESEARCH_PROMPT_VERSION,
-            metadata={
-                "task": "research_brief",
-                "context": {
-                    "topic": topic.title,
-                    "category_slug": category_slug,
-                    "content_angle": topic.content_angle,
-                    "sources": [
-                        {
-                            "index": item.index,
-                            "title": item.title,
-                            "url": item.url,
-                            "text": item.text,
-                            "snippet": item.text,
-                        }
-                        for item in evidence
-                    ],
+        draft, response = self.tool_logger.execute(
+            "llm_generate",
+            lambda: self.llm.generate(
+                ResearchBriefDraft,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                prompt_name=RESEARCH_PROMPT_NAME,
+                prompt_version=RESEARCH_PROMPT_VERSION,
+                metadata={
+                    "task": "research_brief",
+                    "context": {
+                        "topic": topic.title,
+                        "category_slug": category_slug,
+                        "content_angle": topic.content_angle,
+                        "sources": [
+                            {
+                                "index": item.index,
+                                "title": item.title,
+                                "url": item.url,
+                                "text": item.text,
+                                "snippet": item.text,
+                            }
+                            for item in evidence
+                        ],
+                    },
                 },
+                temperature=0.2,
+                max_output_tokens=2500,
+            ),
+            context=self._tool_context(topic, workflow),
+            provider=lambda pair: getattr(pair[1], "provider", None),
+            input_summary={
+                "task": "research_brief",
+                "prompt": RESEARCH_PROMPT_NAME,
+                "prompt_version": RESEARCH_PROMPT_VERSION,
+                "sources": len(evidence),
             },
-            temperature=0.2,
-            max_output_tokens=2500,
+            output_summary=lambda pair: {
+                "model": getattr(pair[1], "model", None),
+                "input_tokens": getattr(pair[1], "input_tokens", None),
+                "output_tokens": getattr(pair[1], "output_tokens", None),
+            },
         )
         return draft, response
 

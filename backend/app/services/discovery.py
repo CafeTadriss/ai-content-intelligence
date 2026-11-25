@@ -47,6 +47,7 @@ from app.services.topic_processing import (
     clean_title,
     normalize_title,
 )
+from app.tools.executions import ToolContext, ToolExecutionLogger
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +151,16 @@ class DiscoveryService:
         self.input_sources = InputSourceRepository(db)
         self.registry = SourceRegistryService(db)
         self.runtime = RuntimeSettingsService(db)
+        self.tool_logger = ToolExecutionLogger()
+
+    def _result_provider(self, results: list[SearchResult]) -> str | None:
+        """Actual provider behind a search result (Tavily chain may fall back)."""
+        if results:
+            metadata = results[0].metadata or {}
+            provider = metadata.get("search_provider")
+            if isinstance(provider, str) and provider:
+                return provider
+        return getattr(self.search_provider, "name", None)
 
     def _build_scoring_service(self) -> TopicScoringService:
         weights = ScoringWeights(**self.settings.scoring_weights)
@@ -351,10 +362,25 @@ class DiscoveryService:
             ensure_not_cancelled(self.db, workflow.id)
 
             try:
-                search_results = self.search_provider.search(
+                # One structured log row per external search call (Phase 4).
+                search_results = self.tool_logger.execute(
+                    "web_search",
+                    self.search_provider.search,
                     term.keyword,
                     max_results=limits["discovery_results_per_keyword"],
                     language=term.language,
+                    context=ToolContext(
+                        workflow_run_id=str(workflow.id),
+                        discovery_cycle_id=str(cycle.id),
+                        agent="discovery",
+                    ),
+                    provider=self._result_provider,
+                    input_summary={
+                        "query": term.keyword,
+                        "max_results": limits["discovery_results_per_keyword"],
+                        "language": term.language,
+                    },
+                    output_summary=lambda results: {"results": len(results)},
                 )
                 stats.queries += 1
             except Exception as exc:

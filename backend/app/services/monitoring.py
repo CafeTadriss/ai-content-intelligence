@@ -20,6 +20,7 @@ from app.models.enums import (
     WorkflowType,
 )
 from app.models.sources import InputSource
+from app.models.tools import ToolExecution
 from app.models.workflow import WorkflowRun
 from app.services.pipeline_trace import PipelineTraceService
 
@@ -98,6 +99,68 @@ class CycleMonitoringService:
             raise NotFoundError("Discovery cycle not found")
         return cycle
 
+    def _tool_log(self, cycle_id: uuid.UUID) -> dict[str, Any]:
+        """Recent tool executions and a per-tool summary for one cycle."""
+        rows = list(
+            self.db.scalars(
+                select(ToolExecution)
+                .where(ToolExecution.discovery_cycle_id == cycle_id)
+                .order_by(ToolExecution.created_at.desc())
+                .limit(50)
+            )
+        )
+        grouped = self.db.execute(
+            select(
+                ToolExecution.tool,
+                ToolExecution.status,
+                func.count(ToolExecution.id),
+                func.max(ToolExecution.duration_ms),
+            )
+            .where(ToolExecution.discovery_cycle_id == cycle_id)
+            .group_by(ToolExecution.tool, ToolExecution.status)
+        ).all()
+        summary: dict[str, dict[str, Any]] = {}
+        for tool, status, count, max_duration in grouped:
+            entry = summary.setdefault(
+                tool,
+                {"tool": tool, "calls": 0, "failed": 0, "max_duration_ms": None},
+            )
+            entry["calls"] += int(count)
+            if status == "failed":
+                entry["failed"] += int(count)
+            if max_duration is not None:
+                entry["max_duration_ms"] = max(
+                    entry["max_duration_ms"] or 0.0, float(max_duration)
+                )
+        return {
+            "total": int(
+                self.db.scalar(
+                    select(func.count())
+                    .select_from(ToolExecution)
+                    .where(ToolExecution.discovery_cycle_id == cycle_id)
+                )
+                or 0
+            ),
+            "summary": sorted(summary.values(), key=lambda item: item["tool"]),
+            "recent": [
+                {
+                    "id": str(row.id),
+                    "tool": row.tool,
+                    "provider": row.provider,
+                    "agent": row.agent,
+                    "status": row.status,
+                    "duration_ms": row.duration_ms,
+                    "workflow_run_id": str(row.workflow_run_id) if row.workflow_run_id else None,
+                    "topic_id": str(row.topic_id) if row.topic_id else None,
+                    "input_summary": row.input_summary or {},
+                    "output_summary": row.output_summary or {},
+                    "error": row.error,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in rows
+            ],
+        }
+
     def _latest_workflows(self, cycle_id: uuid.UUID) -> dict[str, WorkflowRun]:
         rows = list(
             self.db.scalars(
@@ -115,6 +178,7 @@ class CycleMonitoringService:
         cycle = self._cycle(cycle_id)
         workflows = self._latest_workflows(cycle_id)
         errors: list[dict[str, Any]] = []
+        tool_log = self._tool_log(cycle_id)
 
         if cycle.error_message:
             errors.append(
@@ -319,6 +383,7 @@ class CycleMonitoringService:
                 }
                 for workflow in workflows.values()
             ],
+            "tools": tool_log,
             "generated_at": datetime.now(UTC).isoformat(),
         }
 

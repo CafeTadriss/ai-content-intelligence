@@ -655,9 +655,10 @@ def test_last_active_admin_cannot_be_deleted(db, seeded) -> None:
     The self-delete guard needs the acting principal; the last-admin guard
     deliberately does not, so a system script cannot remove the last admin.
     """
+    import pytest
+
     from app.core.errors import BusinessRuleError
     from app.db.session import SessionLocal
-    from app.models.intelligence import User
     from app.services.auth import AuthService
 
     with SessionLocal() as session:

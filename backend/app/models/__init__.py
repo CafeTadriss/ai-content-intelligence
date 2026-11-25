@@ -28,6 +28,7 @@ from app.models.sources import (
     SourceCacheEntry,
     SourceDiscoveryRun,
 )
+from app.models.tools import ToolExecution
 from app.models.workflow import LLMUsage, WorkflowRun
 
 __all__ = [
@@ -62,6 +63,7 @@ __all__ = [
     "SourceCacheEntry",
     "SourceDiscoveryRun",
     "TelegramMessage",
+    "ToolExecution",
     "Topic",
     "TopicApproval",
     "TopicCluster",

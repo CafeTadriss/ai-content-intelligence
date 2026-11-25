@@ -462,7 +462,52 @@ export interface CycleMonitoring {
   errors: MonitoringError[];
   sources: { total: number; failed: number; attached: number };
   workflows: MonitoringWorkflow[];
+  tools: ToolLogSummary;
   generated_at: string;
+}
+
+export interface ToolExecutionRow {
+  id: string;
+  tool: string;
+  provider: string | null;
+  agent: string | null;
+  status: string;
+  duration_ms: number | null;
+  workflow_run_id: string | null;
+  topic_id: string | null;
+  input_summary: Record<string, unknown>;
+  output_summary: Record<string, unknown>;
+  error: string | null;
+  created_at: string;
+}
+
+export interface ToolLogSummary {
+  total: number;
+  summary: Array<{
+    tool: string;
+    calls: number;
+    failed: number;
+    max_duration_ms: number | null;
+  }>;
+  recent: ToolExecutionRow[];
+}
+
+export interface ToolDescriptor {
+  key: string;
+  title: string;
+  description: string;
+  area: string;
+  provider: string | null;
+  requires_config: string | null;
+  capabilities: string[];
+  configured: boolean;
+}
+
+export interface ToolExecutionsPage {
+  items: ToolExecutionRow[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface TraceLink {

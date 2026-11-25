@@ -24,6 +24,7 @@ from app.mcp.tools.inputs import (
 from app.schemas.sources import ManualWebInput
 from app.services.cycle_sources import CycleSourceService
 from app.services.manual_input import ManualInputService
+from app.tools.executions import ToolContext, ToolExecutionLogger
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +36,26 @@ mcp = FastMCP(
     ),
 )
 
+# MCP calls land in the same tool-execution log as cycle calls, so both paths
+# are observable from one place. Tool names stay stable.
+_tools = ToolExecutionLogger()
+_MCP_CONTEXT = ToolContext(agent="mcp")
+
 
 @mcp.tool
 def search_web(query: str, max_results: int = 5, language: str | None = None) -> dict[str, Any]:
-    """Search the web with DuckDuckGo."""
+    """Search the web."""
     try:
-        results = web_search(query, max_results=max_results, language=language)
+        results = _tools.execute(
+            "web_search",
+            web_search,
+            query,
+            max_results=max_results,
+            language=language,
+            context=_MCP_CONTEXT,
+            input_summary={"query": query, "max_results": max_results, "language": language},
+            output_summary=lambda items: {"results": len(items)},
+        )
         return {"tool": "duckduckgo", "query": query, "results": results}
     except Exception as exc:
         logger.warning("mcp_web_search_failed", extra={"extra_fields": {"error": type(exc).__name__}})
@@ -51,7 +66,16 @@ def search_web(query: str, max_results: int = 5, language: str | None = None) ->
 def search_youtube(query: str, max_results: int = 5, language: str | None = None) -> dict[str, Any]:
     """Search YouTube videos."""
     try:
-        results = youtube_search(query, max_results=max_results, language=language)
+        results = _tools.execute(
+            "youtube_search",
+            youtube_search,
+            query,
+            max_results=max_results,
+            language=language,
+            context=_MCP_CONTEXT,
+            input_summary={"query": query, "max_results": max_results, "language": language},
+            output_summary=lambda items: {"results": len(items)},
+        )
         return {"tool": "youtube", "query": query, "results": results}
     except Exception as exc:
         logger.warning("mcp_youtube_search_failed", extra={"extra_fields": {"error": type(exc).__name__}})
@@ -62,7 +86,14 @@ def search_youtube(query: str, max_results: int = 5, language: str | None = None
 def lookup_youtube(url: str) -> dict[str, Any]:
     """Look up metadata for a YouTube video URL."""
     try:
-        return youtube_lookup(url)
+        return _tools.execute(
+            "youtube_lookup",
+            youtube_lookup,
+            url,
+            context=_MCP_CONTEXT,
+            input_summary={"url": url},
+            output_summary=lambda result: {"provider": result.get("provider")},
+        )
     except Exception as exc:
         return {"url": url, "provider": "unavailable", "error": str(exc)[:500]}
 
@@ -71,7 +102,16 @@ def lookup_youtube(url: str) -> dict[str, Any]:
 def fetch_rss(feed_url: str, max_items: int = 10) -> dict[str, Any]:
     """Fetch an RSS/Atom feed."""
     try:
-        return rss_fetch(feed_url, max_items=max_items)
+        return _tools.execute(
+            "rss_fetch",
+            rss_fetch,
+            feed_url,
+            max_items=max_items,
+            context=_MCP_CONTEXT,
+            provider="rss",
+            input_summary={"feed_url": feed_url, "max_items": max_items},
+            output_summary=lambda result: {"items": len(result.get("items", []))},
+        )
     except Exception as exc:
         return {"url": feed_url, "items": [], "error": str(exc)[:500]}
 

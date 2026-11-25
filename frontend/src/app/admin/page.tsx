@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { useToast } from "@/components/toast";
+import { ToolExecutionsPanel, ToolRegistryPanel } from "@/components/tool-registry-panel";
 import {
   Badge,
   Card,
@@ -36,6 +37,7 @@ const TABS = [
   { key: "overview", label: "نمای کلی" },
   { key: "audit", label: "رویدادهای حسابرسی" },
   { key: "llm", label: "مصرف مدل‌ها" },
+  { key: "tools", label: "ابزارها" },
   { key: "users", label: "کاربران" },
 ] as const;
 
@@ -99,7 +101,17 @@ function AdminWorkspace() {
       {tab === "overview" ? <OverviewTab /> : null}
       {tab === "audit" ? <AuditTab /> : null}
       {tab === "llm" ? <LLMTab /> : null}
+      {tab === "tools" ? <ToolsTab /> : null}
       {tab === "users" ? <UsersTab /> : null}
+    </>
+  );
+}
+
+function ToolsTab() {
+  return (
+    <>
+      <ToolRegistryPanel />
+      <ToolExecutionsPanel />
     </>
   );
 }

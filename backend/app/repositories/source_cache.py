@@ -68,7 +68,9 @@ class SourceCacheRepository:
 
     def purge_expired(self, *, now: datetime | None = None) -> int:
         """Delete expired rows; returns the number removed (housekeeping hook)."""
-        result = self.db.execute(delete(SourceCacheEntry).where(SourceCacheEntry.expires_at < (now or datetime.now(UTC))))
+        result = self.db.execute(
+            delete(SourceCacheEntry).where(SourceCacheEntry.expires_at < (now or datetime.now(UTC)))
+        )
         return int(result.rowcount or 0)
 
 
