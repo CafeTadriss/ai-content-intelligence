@@ -1124,13 +1124,35 @@ input[type="checkbox"] {
 
 .cycle-tabs {
   display: flex;
-  gap: 0.3rem;
+  gap: 0.75rem;
   flex-wrap: wrap;
+  align-items: center;
   padding: 0.35rem;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow-sm);
+}
+
+.cycle-tab-group {
+  display: flex;
+  gap: 0.2rem;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-inline-end: 0.75rem;
+  border-inline-end: 1px solid var(--line);
+}
+
+.cycle-tab-group:last-child {
+  padding-inline-end: 0;
+  border-inline-end: 0;
+}
+
+.cycle-tab-group-label {
+  padding: 0 0.35rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 
 .cycle-tab {

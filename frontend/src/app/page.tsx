@@ -132,7 +132,7 @@ function CycleDashboard({ cycle }: { cycle: Cycle }) {
       <SectionCard
         title="منابع ورودی"
         description="ورودی دستی در برابر کشف خودکار"
-        action={<Link className="text-link" href="/inputs">مدیریت منابع</Link>}
+        action={<Link className="text-link" href="/sources">مدیریت منابع</Link>}
       >
         {inputStats.loading ? <LoadingBlock label="در حال خواندن آمار منابع…" /> : null}
         {inputStats.error ? (

@@ -29,8 +29,7 @@ const BASE_GROUPS: NavGroup[] = [
     title: "چرخه محتوا",
     links: [
       { href: "/cycles", label: "چرخه‌های محتوا", icon: "◷" },
-      { href: "/inputs", label: "ورودی دستی", icon: "⤓" },
-      { href: "/discovery", label: "کشف خودکار", icon: "≋" },
+      { href: "/sources", label: "منابع", icon: "⤓" },
     ],
   },
   {
@@ -75,7 +74,7 @@ export function Sidebar() {
   // and the page renders a read-only view for content managers.
   groups.push({
     title: "انتشار",
-    links: [{ href: "/publishing", label: "انتشار تلگرام", icon: "➤" }],
+    links: [{ href: "/publishing", label: "مدیریت انتشار تلگرام و بلاگ", icon: "➤" }],
   });
 
   if (user?.is_admin) {

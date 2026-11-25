@@ -1,0 +1,1083 @@
+# Content Pipeline Unification & Automation — Refactor Plan
+
+| Property | Value |
+|---|---|
+| Document | `docs/content-pipeline-refactor-plan.md` |
+| Status | **Living document** — update the progress table in §16 after every phase |
+| Baseline commit | `61658a0` (branch `feature/product-platform`) |
+| Migration head at baseline | `a7b8c9d0e1f2` (`dynamic_categories`) |
+| Backend | FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL/pgvector |
+| Frontend | Next.js 16 + React 19, hand-rolled design system, RTL Persian |
+| Owner | Platform engineering |
+
+> This is **not** a greenfield rewrite. Every phase must keep the existing
+> working pipeline, persisted runtime settings, and human approval gates intact.
+> New behaviour is added behind explicit, reversible seams.
+
+---
+
+## 0. How to use this document
+
+1. Read §2 (mandate → current state) to see what already exists.
+2. Implement phases **in order** (§12). Each phase is independently shippable.
+3. After a phase: run its acceptance checks, record tests actually executed in
+   §16, and flip its status.
+4. If reality diverges from the plan, change the plan in the same commit as the
+   code — never leave the document describing a system that no longer exists.
+
+---
+
+## 1. Executive summary
+
+The platform already has a strong, tested core: discovery cycles, explainable
+topic scoring, a human approval gate, selections, deep research with brief
+validation, five channel writers, deterministic QC, bounded revisions, a durable
+workflow queue, manual input, automated discovery, visual production, Telegram
+publishing, RBAC and telemetry.
+
+What it lacks is **coherence and observability across the three content entry
+paths**:
+
+* Manual input, automated discovery and cycle management are three separate
+  sidebar destinations with separate tables (`input_sources` vs. `TopicSource`
+  vs. `SourceDiscoveryRun`).
+* Search is DuckDuckGo-only; the mandated Tavily primary provider with a
+  recorded fallback chain does not exist.
+* Research has no shared source cache, no gap-analysis loop, and no explicit
+  "cached vs. fresh" reporting.
+* Tools are a loose collection of functions/MCP decorators with no unified
+  registry, no capability metadata and no per-call execution log.
+* The image workflow supports manual upload + provider generation, but provider
+  configuration is partly env-only rather than fully Super-Admin managed.
+* Navigation still says "انتشار تلگرام" and does not present one pipeline.
+
+The refactor therefore has two goals:
+
+1. **One pipeline, one UX** — a single Source Registry feeding one Cycle, with
+   manual and automated sources indistinguishable downstream.
+2. **Observable automation** — every external tool call is registered, logged
+   and attributable to cycle/topic/agent/tool, and low-risk orchestration steps
+   advance automatically while every human gate stays human.
+
+---
+
+## 2. Mandate → current state map
+
+Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionally out of scope
+
+| # | Mandate requirement | Current state | Where | Phase |
+|---|---|---|---|---|
+| 1 | Inspect before changing; preserve working functionality | ✅ | this document | 0 |
+| 2 | Detailed phased plan, updated as work proceeds | ✅ | this file | 0 |
+| 3 | Unify cycle / discovery / manual entry into one UX | 🟡 three sidebar entries, three data shapes | `sidebar.tsx`, `input_sources`, `topic_sources` | 1–2 |
+| 4 | Manual + discovery feed the same Source Registry/Cycle | 🟡 both reach discovery, but stored separately | `cycle_sources.py`, `discovery.py` | 2 |
+| 5 | Preserve human checkpoints (topic, selection, review, image, publish) | ✅ | `approvals.py`, `selections.py`, `content.py`, `visual.py`, `publishing.py` | all |
+| 6 | Automate only low-risk orchestration | 🟡 auto-advance covers research only | `workflows.py` | 6 |
+| 7 | Preserve persisted runtime settings exactly | ✅ 16 keys in `runtime_settings` | `runtime_settings.py` | all |
+| 8 | No hard-coded counts; admin-editable | 🟡 12/16 keys exposed by `PUT /writer-config/limits` | `api/v1/writer_config.py` | 9 |
+| 9 | Tavily primary search (native API), DuckDuckGo fallback | ❌ DuckDuckGo only | `providers/search/` | 3 |
+| 10 | Never call all providers automatically; record fallback reason | ❌ | `providers/search/` | 3 |
+| 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | 🟡 deep research exists; no cache/gap loop | `services/research.py` | 5 |
+| 12 | Unified tool registry/MCP with metadata | 🟡 MCP has 6 tools, no registry | `app/mcp/` | 4 |
+| 13 | Structured tool-execution logging (no secrets) | ❌ | new `tool_executions` | 4 |
+| 14 | Image workflow A: prompt + manual upload | ✅ | `services/visual.py`, `providers/images/` | 7 |
+| 15 | Image workflow B: in-site AI generation, Super-Admin config | 🟡 provider row exists; UI/credential management incomplete | `models/settings.py`, `/visual/*`, `/admin` | 7 |
+| 16 | Content types: Telegram post, Blog article, Reels script, YouTube script only | ✅ | `models/enums.py` (`ContentChannel`) | 8 |
+| 17 | Rename "Telegram Publishing" → **Telegram & Blog Publishing Management** | ❌ label is "انتشار تلگرام" | `sidebar.tsx` | 8 |
+| 18 | Do not process screenshots/images as input | ✅ (not implemented) | — | 🔒 |
+| 19 | Do not reintroduce Reddit | ✅ (absent) | — | 🔒 |
+| 20 | Secrets server-side only | ✅ mostly | `config.py`, `SecretStr` | 10 |
+| 21 | SSRF-safe fetching, upload/URL validation, RBAC | ✅ | `providers/fetch/safe_http.py`, `tests/test_ssrf.py` | 10 |
+| 22 | External content is untrusted data, not instructions | 🟡 prompts delimit sources, no explicit guard test | `prompts/` | 10 |
+| 23 | Run existing tests, add new ones, mock paid providers | 🟡 strong backend suite, no frontend tests | `backend/tests/` | all |
+| 24 | Never claim tests pass without running them | ✅ policy | — | all |
+
+---
+
+## 3. Current-state audit
+
+### 3.1 Runtime & infrastructure
+
+* Docker Compose: frontend `:3000`, backend `:8000`, PostgreSQL `:5433`.
+* `AUTH_ENABLED=true`; RBAC roles: `super_admin`/`admin`/`editor`/`reviewer`
+  (see `app/services/auth.py`, `api/deps.py`, `tests/test_phase2_rbac.py`).
+* LLM: `openai_compatible` via `iranrouter.net`, model `openai/gpt-4o-mini`.
+* Images: `openrouter_images` provider, `recraft/recraft-v4.1-flash-v2:free`.
+* Embeddings: `local`.
+* No Celery/Redis. Durable queue = `workflow_runs` + `app/worker.py`
+  (`FOR UPDATE SKIP LOCKED`, heartbeat lease, bounded attempts).
+* No CI pipeline. Verification is manual: `pytest`, `npm run typecheck`,
+  `npm run build`.
+
+### 3.2 Data model (relevant tables)
+
+| Area | Tables |
+|---|---|
+| Catalog | `categories`, `keywords`, `courses` |
+| Cycle | `discovery_cycles`, `topics`, `topic_sources`, `topic_clusters` |
+| Sources | `input_sources`, `category_discovery_settings`, `rss_feeds`, `source_discovery_runs` |
+| Research | `research_runs`, `research_sources`, `research_briefs` |
+| Content | `prompt_templates`, `content_packages`, `content_items`, `quality_checks` |
+| Editorial | selections, approvals, revisions, audit events (`models/editorial.py`, `models/intelligence.py`) |
+| Visual | image briefs, prompts, assets, provider configs (`models/settings.py`) |
+| Publishing | `publishing_policies`, `publishing_jobs`, `publishing_attempts`, `telegram_messages`, blog tables |
+| Ops | `workflow_runs`, `llm_usage`, `runtime_settings`, users/permissions |
+
+Key observations:
+
+* `input_sources` is already the closest thing to a canonical source record:
+  it has `source_type`, `input_method`, `priority`, `category_id`, canonical
+  URL, dedupe key and normalized metadata. **It should become the registry.**
+* `topic_sources` is a per-topic search-result snapshot (title/snippet/provider)
+  with no FK to `input_sources`.
+* `research_sources` is a per-run snapshot with extracted text; no reuse across
+  runs and no link to `input_sources`.
+* `workflow_runs` has `extra_metadata`, attempts and heartbeat — a good home for
+  orchestration metadata, but **not** a tool-call log.
+
+### 3.3 Runtime settings inventory (must be preserved)
+
+`DEFAULT_LIMITS` in `app/services/runtime_settings.py` (16 keys):
+
+```
+discovery_target_ai, discovery_target_academic,
+discovery_results_per_keyword, discovery_max_queries_per_category,
+approval_target_ai, approval_target_academic,
+reels_target_ai, reels_target_academic,
+long_form_target_ai, long_form_target_academic,
+discovery_target_default, approval_target_default,
+reels_target_default, long_form_target_default,
+discovery_processes, content_processes
+```
+
+* Stored in `runtime_settings(key, value JSONB)`, overlaid on code defaults.
+* `PUT /api/v1/writer-config/limits` validates against `LIMIT_BOUNDS` but only
+  exposes 12 keys. The four `*_target_default` keys are not API-updatable.
+* `discovery_processes` / `content_processes` are currently **dead keys** —
+  generation is sequential.
+
+Rule: never delete, rename or reset these rows. New settings are additive.
+
+### 3.4 API surface
+
+21 routers under `/api/v1` (`api/v1/router.py`): categories, keywords, courses,
+discovery, cycle_sources, monitoring, tools, workflows, inputs, source_discovery,
+approvals, opportunities, visual, auth, admin, selections, research, content,
+blog, publishing, writer_config. Plus `/mcp` (Streamable HTTP).
+
+Relevant seams:
+
+* `POST /cycles/{id}/sources` — attach manual/automated source to a cycle.
+* `POST /cycles/{id}/workflows/{type}` — start a workflow.
+* `GET /cycles/{id}/trace`, `GET /tools/health`.
+* `POST /visual/briefs`, `/visual/prompts`, `/visual/generate`, asset upload.
+* `POST /publishing/jobs`, `/publishing/jobs/{id}/retry`, blog studio routes.
+
+### 3.5 Services & workflow execution
+
+* `services/workflows.py` — `execute_{discovery,research,content_generation,quality_check}_workflow`;
+  `auto_advance_after_approval` currently only starts research.
+* `services/dispatch.py` — `background` vs `worker` execution mode.
+* `worker.py` — durable claim/heartbeat/recover loop, publishing tick.
+* `services/pipeline_trace.py` — **derived, read-only** 4-stage trace from
+  persisted rows (no event store, no external calls).
+* `services/tool_health.py` — 7 tools (youtube, duckduckgo, rss, mcp,
+  embeddings, llm, telegram/image variants depending on config).
+* `services/cancellation.py` — cooperative cancel via workflow row.
+* `mcp/server.py` + `mcp/tools/inputs.py` — 6 MCP tools: `search_web`,
+  `search_youtube`, `lookup_youtube`, `fetch_rss`, `add_input_source`,
+  plus `resolve_category` helper. No Tavily, no registry, no per-call log.
+
+### 3.6 Frontend
+
+* Sidebar groups: نمای کلی / چرخه محتوا (`/cycles`, `/inputs`, `/discovery`) /
+  میز کار دسته‌ها / مدیریت داده / تنظیمات / بلاگ / انتشار (`/publishing`).
+* Cycle tabs (`cycle-tabs.tsx`): discovery, monitoring, topics, approvals,
+  selections/reels, selections/long-form, research, content, quality.
+* Client is a generic path-string wrapper (`lib/api.ts`); endpoints are
+  scattered across pages.
+* Zero frontend tests; verification = `npm run typecheck` + `npm run build`.
+
+### 3.7 Search
+
+* `providers/search/base.py`: `SearchResult(title, url, snippet, provider, metadata)`.
+* Factory supports **only** `duckduckgo`; `discovery_provider` is typed
+  `Literal["duckduckgo"]`.
+* Tavily API key exists only in gitignored root `api_key.txt`
+  (`tavily = tvly-…`). It must move to `.env` as `TAVILY_API_KEY` when Phase 3
+  starts, and never be committed or logged.
+
+### 3.8 Research
+
+* `services/research.py` builds candidates from: topic discovery sources →
+  category RSS → YouTube search → web search.
+* Fetches/extracts per run (`SafeWebFetcher` + `TrafilaturaExtractor`).
+* Brief validation: `< research_min_independent_sources` (default 3) ⇒
+  `validation_status = needs_review`.
+* Reuse is only "skip if a brief already exists". No cross-run source cache,
+  no gap analysis, no supplementary query loop, no cached-vs-fresh metric.
+
+### 3.9 Discovery
+
+* `services/discovery.py`: query variants → search → normalize/dedupe → persist
+  `Topic` + `TopicSource` (title/snippet only) → deterministic scoring
+  (`services/topic_processing.py`) → clustering after the run.
+* Enrichment is optional and bounded (`web_discovery_enrich_limit`).
+* No source-cache reuse across cycles.
+
+### 3.10 Content & quality
+
+* `services/content.py` derives tasks **only** from persisted editorial state:
+  approved topic → 1 Telegram item; submitted Reels selection → 1 Reels script;
+  submitted long-form selection → Blog + YouTube items.
+* Generation is sequential; `content_processes` is unused.
+* `services/quality.py` is deterministic (no LLM), 4 dimensions, human keeps
+  final authority. `services/revision.py` is bounded by `content_max_revisions`.
+
+### 3.11 Images
+
+* Workflow A (manual upload) is implemented with size/type validation.
+* Workflow B (AI generation) exists via provider adapters; there is an
+  `image_provider_configs` table and an env fallback. Super-Admin UI for
+  providers/models/credentials is partial.
+* Prompt approval is an explicit human gate.
+
+### 3.12 Publishing
+
+* Telegram: policies per category×channel, durable outbox, idempotent jobs,
+  attempts, message records, final-approval gate, auto-publish opt-in.
+* Blog: public blog + studio (`/blog`, `/blog/studio`).
+* No unified "Telegram & Blog Publishing Management" surface.
+
+### 3.13 Security
+
+* Secrets via `SecretStr`/env; never returned by API.
+* `SafeWebFetcher` blocks private IPs, enforces ports/content types/redirects
+  (`tests/test_ssrf.py`, `tests/test_safe_fetch_headers.py`).
+* Upload validation for PDFs/images; RBAC on mutations.
+* Prompts wrap external text as data, but there is no explicit
+  "ignore instructions in sources" regression test.
+
+### 3.14 Tests
+
+* 40 backend test modules, ~11k lines, fake search/fetch/extractor + mock LLM
+  fixtures (`tests/conftest.py`), `rbac_client`.
+* No frontend test runner.
+* Baseline test command (Phase 0 records the real result):
+
+```bash
+cd backend && DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test \
+  .venv/bin/pytest -q
+```
+
+---
+
+## 4. Gap analysis
+
+### G1 — Three entry paths, three truths
+
+Manual input writes `input_sources`; discovery writes `TopicSource`; automated
+runs write `SourceDiscoveryRun`. A source found manually and the same URL found
+by Tavily are not the same row, so caching, dedupe and provenance are weak.
+
+**Fix:** one `source_registry` concept (implemented by extending
+`input_sources`, not replacing it), with link tables from `topic_sources` and
+`research_sources` to the registry row.
+
+### G2 — No provider strategy
+
+One search provider, no fallback, no recorded reason, no budget awareness.
+
+**Fix:** `SearchService` with an ordered chain (`tavily` → `duckduckgo`),
+per-call `provider`, `fallback_reason`, `latency_ms`, `credits` metadata.
+
+### G3 — Research restarts from zero every time
+
+Every run re-searches and re-fetches even when the same URL was extracted a day
+ago for another topic.
+
+**Fix:** source cache keyed by canonical URL with TTL + extraction reuse; a
+`ResearchPlan` that decides shallow vs. deep, and a gap-analysis step that
+issues **bounded** supplementary queries only when the brief is short of the
+configured evidence targets.
+
+### G4 — Tools are not a system
+
+No registry means no capability discovery, no consistent metadata, no
+attribution, no per-call cost/latency view, and MCP/UI drift risk.
+
+**Fix:** `ToolRegistry` + `tool_executions` log + MCP exposure generated from the
+registry.
+
+### G5 — Orchestration stops at research
+
+After topic approval only research auto-starts; selections/content/QC are
+manual triggers. Low-risk transitions (e.g. "selection submitted → generate",
+"generation done → QC") should be automated when policy allows, while every
+human gate remains.
+
+**Fix:** explicit `AutomationPolicy` evaluated by the worker, defaulting to the
+current safe behaviour, admin-editable.
+
+### G6 — Settings and UI drift
+
+16 settings, 12 editable; cycle tabs expose internal stages rather than the
+user's mental model; publishing label is stale.
+
+**Fix:** expose all settings (additive, no resets), regroup tabs into
+Input → Discover → Curate → Research → Produce → Review → Publish, rename the
+publishing surface.
+
+### G7 — Image provider administration incomplete
+
+Credentials/models should be manageable by Super-Admin in-site without code
+changes, with server-side-only secrets.
+
+**Fix:** complete provider CRUD + model list + "test connection" + per-project
+default, storing only env-var *names* for keys.
+
+---
+
+## 5. Target architecture
+
+### 5.1 One pipeline, explicit gates
+
+```
+┌──────────────────────────── Source Registry (input_sources) ────────────────────────────┐
+│  manual (URL / YouTube / text / PDF)      automated (Tavily / DDG / RSS / YouTube)      │
+│  priority 1                               priority 2, provenance + provider metadata    │
+└───────────────────────────────────────────┬─────────────────────────────────────────────┘
+                                            │ attach to cycle
+                                   ┌────────▼────────┐
+                                   │  Discovery      │  shallow, cached, cheap
+                                   │  (topics)       │
+                                   └────────┬────────┘
+                                            │  scoring + clustering
+                                   ┌────────▼────────┐
+                                   │  Human gate 1   │  topic approval (unchanged)
+                                   └────────┬────────┘
+                                            │
+                                   ┌────────▼────────┐
+                                   │  Deep research  │  cache → gaps → supplementary
+                                   │  + Brief        │  validation (needs_review)
+                                   └────────┬────────┘
+                                            │
+                                   ┌────────▼────────┐
+                                   │  Human gate 2   │  selections (reels / long-form)
+                                   └────────┬────────┘
+                                            │
+                                   ┌────────▼────────┐
+                                   │  Generation     │  Telegram / Blog / Reels / YouTube
+                                   │  + QC + revise  │
+                                   └────────┬────────┘
+                                            │
+                                   ┌────────▼────────┐
+                                   │  Human gate 3   │  content review + image review
+                                   └────────┬────────┘
+                                            │
+                                   ┌────────▼────────┐
+                                   │  Publishing     │  Telegram & Blog, final approval
+                                   └─────────────────┘
+```
+
+Automation is allowed **inside** a stage (search, fetch, extract, draft, QC) and
+**between** stages only when an admin policy says so; the gates above are never
+auto-approved.
+
+### 5.2 Unified source registry
+
+Keep `input_sources` as the physical table to avoid a risky migration. Add:
+
+* `source_registry_links` (or nullable `input_source_id` FKs on
+  `topic_sources` / `research_sources`) so every derived source points back.
+* `source_cache_entries` for extraction reuse:
+  `canonical_url` (unique), `content_hash`, `extracted_text`, `title`,
+  `fetched_at`, `expires_at`, `http_status`, `provider`, `error`.
+* Canonicalization helper shared by manual input, discovery, research and the
+  registry (currently duplicated logic).
+
+### 5.3 Tool registry & execution log
+
+* `ToolRegistry` in `app/tools/registry.py`: one descriptor per tool with
+  `name`, `label`, `category`, `provider`, `capabilities`, `input_schema`,
+  `output_schema`, `cost_model`, `requires_config`, `mcp_exposed`.
+* Existing tools are wrapped, not rewritten. MCP decorators read the registry.
+* `tool_executions` table: `id`, `workflow_run_id`, `discovery_cycle_id`,
+  `topic_id`, `agent`, `tool_name`, `provider`, `status`, `started_at`,
+  `duration_ms`, `retry_count`, `input_summary` (redacted), `output_summary`,
+  `error_code`, `usage` JSONB (credits/tokens/bytes).
+* A single `execute_tool()` wrapper writes the row; secrets and raw payloads
+  are never stored — only bounded summaries.
+
+### 5.4 Search strategy
+
+* `TavilySearchProvider` (native REST: `POST /search`, optionally `/extract`
+  and `/research` where justified).
+* `SearchService` resolves an ordered chain from settings:
+  `search_primary_provider=tavily`, `search_fallback_provider=duckduckgo`,
+  `search_provider_strategy=primary_then_fallback|primary_only`.
+* Never fan out to all providers. One provider per attempt; fallback only on
+  classified failures (timeout, 429/432/433/434, auth/config, empty results).
+* Every result carries `provider` + `metadata.fallback_reason`.
+* Budget guards: `search_max_credits_per_run` (runtime setting, additive),
+  request delay, per-run query caps already present.
+
+### 5.5 Progressive research
+
+New `ResearchPlanner` with four explicit steps:
+
+1. **Shallow discovery** — reuse topic sources + registry cache; no fetch unless
+   a cache miss and the candidate is high-value.
+2. **Cache hit pass** — assemble evidence from `source_cache_entries`; report
+   `cached_sources` vs `fresh_sources`.
+3. **Gap analysis** — compare evidence against brief requirements
+   (independent domains, key facts, statistics, audience questions).
+4. **Targeted supplementary search** — bounded queries derived from gaps only,
+   with a hard cap and a recorded reason per query.
+
+The brief gains `research_metadata`: `mode` (shallow/deep), `cached_sources`,
+`fresh_sources`, `gap_queries`, `supplementary_rounds`, `validation_status`.
+
+### 5.6 Content generation & publishing
+
+* Content types remain exactly four channels: Telegram post, Blog article,
+  Reels script, YouTube script.
+* `content_processes` becomes real: bounded parallelism in the worker
+  (thread pool sized by the setting), preserving per-item isolation and LLM
+  usage attribution.
+* Publishing surface renamed and unified: one page listing Telegram and Blog
+  jobs, policies, attempts and final-approval state.
+
+### 5.7 Images
+
+* Workflow A: prompt + manual upload (already present) — keep, add a single
+  review queue.
+* Workflow B: in-site generation with Super-Admin-managed provider/model/
+  credential references; key stored as env-var name, resolved at call time.
+* Both workflows converge on the same asset review gate and provenance record.
+
+---
+
+## 6. Data model changes & migrations
+
+All migrations are additive; no destructive column drops in the refactor.
+
+| Migration | Tables / columns | Phase |
+|---|---|---|
+| `…_source_registry_links` | `topic_sources.input_source_id` (nullable FK), `research_sources.input_source_id` (nullable FK), indexes | 2 |
+| `…_source_cache` | `source_cache_entries` (canonical_url unique, extracted_text, fetched_at, expires_at, metadata) | 2 |
+| `…_tool_executions` | `tool_executions` + indexes on `(discovery_cycle_id, created_at)`, `(workflow_run_id)`, `(tool_name, status)` | 4 |
+| `…_research_metadata` | `research_briefs`/`research_runs` metadata is JSONB already → no DDL; document schema | 5 |
+| `…_automation_policies` | `automation_policies` (scope, from_stage, to_stage, enabled, conditions JSONB) | 6 |
+| `…_image_provider_admin` | extend `image_provider_configs` if fields are missing (model list, is_default, last_tested_at) | 7 |
+| `…_search_settings` | optional `runtime_settings` seed rows only (no schema change) | 3 |
+
+Guidelines:
+
+* `down_revision` chains from the current head `a7b8c9d0e1f2`; one migration per
+  phase so a failed phase can be reverted independently.
+* Use `JSONB` for provider metadata and summaries to avoid churn.
+* Never store secrets, raw HTML or full extracted text in `tool_executions`.
+
+---
+
+## 7. API changes
+
+Additive endpoints (existing ones keep working):
+
+| Method | Path | Purpose | Phase |
+|---|---|---|---|
+| GET | `/api/v1/sources` | Unified registry listing with filters (method, provider, category, status) | 2 |
+| POST | `/api/v1/sources` | Create manual source (delegates to existing input contract) | 2 |
+| POST | `/api/v1/cycles/{id}/sources/attach` | Attach existing registry rows to a cycle | 2 |
+| GET | `/api/v1/cycles/{id}/sources` | Cycle view over the registry (manual + automated) | 2 |
+| GET | `/api/v1/tools` | Registry descriptors + capabilities | 4 |
+| GET | `/api/v1/tools/executions` | Filterable execution log | 4 |
+| GET | `/api/v1/cycles/{id}/research/plan` | Shallow plan + cache stats | 5 |
+| POST | `/api/v1/cycles/{id}/research/gaps` | Run gap analysis and supplementary search | 5 |
+| GET/PUT | `/api/v1/automation-policies` | Admin automation policy | 6 |
+| GET/POST/PUT/DELETE | `/api/v1/admin/image-providers` | Super-Admin provider CRUD | 7 |
+| POST | `/api/v1/admin/image-providers/{id}/test` | Connection test (no secret echoed) | 7 |
+| GET | `/api/v1/publishing/overview` | Telegram + Blog unified view | 8 |
+
+Contract rules:
+
+* All new mutation endpoints use the existing RBAC dependencies.
+* Errors use the existing `BusinessRuleError`/`ConflictError`/`NotFoundError`
+  mapping.
+* Secrets are write-only: responses return `configured: true/false` and the
+  env-var *name*, never the value.
+* Pagination follows the existing repository conventions.
+
+---
+
+## 8. Workflow / job changes
+
+* Extend `WorkflowType` only if a stage cannot be expressed by the existing
+  four types. Prefer reusing `research` and `content_generation`.
+* `dispatch.py` keeps `background` and `worker`; new stages must work in both.
+* `auto_advance_after_approval` becomes policy-driven:
+  * default (no policy row) = today's behaviour (research only);
+  * optional: after selections submitted → enqueue content generation;
+  * optional: after generation → enqueue QC.
+  * Never auto-approve topics, content, images or publishing.
+* Parallel generation: bounded executor inside `execute_content_generation_workflow`,
+  size = `content_processes`, with per-item failure isolation and aggregated
+  `WorkflowRun` status (`completed` / `partial` / `failed`).
+* Cancellation checks stay between iterations (`ensure_not_cancelled`).
+* Every stage writes a `tool_executions` row for each external call, linked to
+  the workflow run.
+
+---
+
+## 9. Frontend / UX plan
+
+### 9.1 Navigation
+
+* Replace the three separate "چرخه محتوا" links with one entry:
+  **چرخه محتوا** → `/cycles`, plus a **منابع** entry → `/sources`.
+* `/inputs` and `/discovery` remain reachable as filtered views of the unified
+  sources page (redirect or deep-link, do not delete routes in one step).
+* Rename publishing: **مدیریت انتشار تلگرام و بلاگ** → `/publishing`.
+* Keep the existing design system (`globals.css`), RTL, Vazirmatn, accessible
+  focus states; no new UI dependency.
+
+### 9.2 Cycle tabs (grouped, not flattened)
+
+| Group | Tabs |
+|---|---|
+| ورودی و کشف | منابع، کشف، پایش |
+| گزینش | موضوعات، تأیید موضوعات، انتخاب ریلز، انتخاب بلندمدت |
+| تولید | پژوهش، بسته‌های محتوا، کنترل کیفیت |
+| انتشار | وضعیت انتشار (link to `/publishing?cycle=…`) |
+
+Implementation: `cycle-tabs.tsx` renders grouped labels with the same routes, so
+bookmarks and tests keep working.
+
+### 9.3 Sources page
+
+* One table with source type, method (manual/automated), provider, category,
+  priority, status, linked cycles.
+* Manual add form (URL / YouTube / text / PDF) reuses the existing input API.
+* Discovery runs shown as a filter, not a separate universe.
+* Clear "used in N cycles / N topics" provenance.
+
+### 9.4 Admin settings
+
+* Expose all 16 runtime settings (including `*_target_default`), grouped by
+  stage, with bounds from `LIMIT_BOUNDS`.
+* Additive search settings (primary/fallback/strategy/credit cap) once Phase 3
+  lands.
+* Image providers section for Super-Admin (CRUD + test + default).
+
+### 9.5 Verification
+
+* `npm run typecheck` and `npm run build` after each frontend phase.
+* Add a minimal component test harness only if a later phase needs it; do not
+  block the refactor on introducing a test framework.
+
+---
+
+## 10. Security & privacy
+
+* **Secrets:** all provider keys via `SecretStr`/env. New `TAVILY_API_KEY` goes
+  in `.env` (gitignored) and `.env.example` (empty placeholder). Never log,
+  never return, never store in DB (store env-var name only).
+* **SSRF:** every new fetch path (Tavily extract, cache refresh, supplementary
+  research) must go through `SafeWebFetcher`; add regression tests for
+  redirect-to-private-IP and DNS rebinding cases.
+* **Uploads:** keep size/type/page validation; add explicit rejection tests for
+  SVG/HTML disguised as images.
+* **RBAC:** registry attach, automation policy, image provider and publishing
+  endpoints require admin/super-admin; editors get read + scoped writes.
+* **Prompt injection:** external content stays inside delimited data blocks;
+  add a test asserting source text containing instructions does not change the
+  writer's system instructions. Treat all fetched text as data.
+* **Audit:** human decisions already write audit events; new automation
+  decisions write an audit event with `actor="system"` and the policy id.
+* **No screenshots/images as pipeline input**, no Reddit integration.
+
+---
+
+## 11. Testing strategy
+
+* Backend: pytest with existing fixtures; mock Tavily/DDG/LLM/images — **no
+  real paid API calls** in ordinary tests.
+* New test modules per phase (names indicative):
+  * `test_source_registry.py` — dedupe, manual+auto convergence, provenance.
+  * `test_source_cache.py` — TTL, reuse, cache-hit reporting.
+  * `test_tavily_provider.py` — request shape, normalization, error codes,
+    fallback reason, no secret leakage.
+  * `test_search_fallback.py` — chain order, no fan-out, recorded reason.
+  * `test_tool_registry.py` — descriptors, MCP parity, execution log fields.
+  * `test_progressive_research.py` — shallow/deep, gap loop bounds, metadata.
+  * `test_automation_policies.py` — gates never auto-approved.
+  * `test_parallel_content.py` — bounded parallelism, partial failure status.
+  * `test_image_provider_admin.py` — CRUD, secret never returned, RBAC.
+  * `test_publishing_overview.py` — unified Telegram+Blog listing.
+* Regression: run the full backend suite before and after each phase.
+* Frontend: `typecheck` + `build` every phase; add route-level smoke checks
+  where cheap.
+* Record exact commands and results in §16. Never claim green without output.
+
+---
+
+## 12. Phased implementation plan
+
+Each phase is small enough to review and revert independently. Order is
+mandatory because later phases depend on earlier seams.
+
+---
+
+### Phase 0 — Baseline & safety net
+
+**Goal:** prove the current system is green and create the seams (env, docs,
+test baseline) without changing behaviour.
+
+**Backend**
+* No production code changes.
+* Record the baseline test result.
+* Add `TAVILY_API_KEY` to `.env.example` as an empty placeholder (no value).
+  Do **not** activate Tavily yet.
+
+**Frontend**
+* No changes.
+
+**DB/migrations**
+* None.
+
+**Acceptance**
+* Full backend suite result recorded in §16.
+* `git status` clean apart from this document and `.env.example`.
+
+**Tests**
+* Full backend suite (command in §3.14).
+
+**Dependencies:** none.
+**Risks:** Docker DB not running; document the exact failure instead of guessing.
+
+---
+
+### Phase 1 — Unified navigation & cycle UX shell
+
+**Goal:** one visible pipeline; no backend behaviour change.
+
+**Backend**
+* None (optional: add `GET /sources` stub only if Phase 2 slips).
+
+**Frontend**
+* `components/sidebar.tsx`: replace the three cycle links with
+  **چرخه محتوا** (`/cycles`) and **منابع** (`/sources`); rename publishing to
+  **مدیریت انتشار تلگرام و بلاگ**.
+* `components/cycle-tabs.tsx`: render grouped stage labels over the existing
+  routes (ورودی و کشف / گزینش / تولید / انتشار).
+* Add `/sources` page shell that links to `/inputs` and `/discovery` until
+  Phase 2 replaces them with the unified table.
+* Keep all existing routes reachable; no redirects that break bookmarks.
+
+**DB/migrations**
+* None.
+
+**Acceptance**
+* Sidebar has a single content-cycle entry and the renamed publishing entry.
+* Every previous cycle route still renders.
+* `npm run typecheck` passes.
+
+**Tests**
+* `npm run typecheck`; manual route smoke via build.
+* Backend suite unchanged (run once).
+
+**Dependencies:** Phase 0.
+**Risks:** deep links to `/inputs` and `/discovery` must keep working — verify.
+
+---
+
+### Phase 2 — Unified Source Registry
+
+**Goal:** manual and automated sources become one record with provenance.
+
+**Backend**
+* Extract canonicalization into `app/domain/source_identity.py`; reuse it in
+  manual input, discovery and research.
+* Add `input_source_id` nullable FKs on `topic_sources` and `research_sources`.
+* Add `source_cache_entries` model + repository.
+* `CycleSourceService` and discovery write/attach registry rows instead of
+  creating parallel truths; keep backwards-compatible responses.
+* New `GET /sources`, `POST /sources`, `POST /cycles/{id}/sources/attach`,
+  `GET /cycles/{id}/sources`.
+* Dedupe on canonical URL + content hash; manual priority 1 stays.
+
+**Frontend**
+* `/sources` table with filters (method, provider, category, status, cycle).
+* Manual add form reuses existing input endpoints.
+* `/inputs` and `/discovery` become filtered views (or redirect) of `/sources`.
+
+**DB/migrations**
+* `…_source_registry_links` + `…_source_cache`.
+
+**Acceptance**
+* A URL added manually and the same URL found by discovery resolve to one
+  registry row linked to both.
+* Existing cycle discovery tests still pass.
+* Registry provenance visible in the API response.
+
+**Tests**
+* New `test_source_registry.py`, `test_source_cache.py`.
+* Existing `test_input_contract.py`, `test_cycle_inputs_e2e.py`,
+  `test_discovery_*.py` green.
+
+**Dependencies:** Phase 1 (UI target), Phase 0.
+**Risks:** dedupe regressions; mitigate with dual-write and backfill migration
+that links existing rows without deleting anything.
+
+---
+
+### Phase 3 — Tavily primary + DuckDuckGo fallback
+
+**Goal:** mandated search strategy with recorded reasons and budget guards.
+
+**Backend**
+* `providers/search/tavily.py` (native REST, bearer auth, timeouts, error
+  classification, normalization to `SearchResult`).
+* `providers/search/service.py`: ordered chain, `primary_then_fallback`
+  strategy, no fan-out, `fallback_reason`, latency/credits metadata.
+* Config: `tavily_api_key: SecretStr | None`, `tavily_base_url`,
+  `tavily_timeout_seconds`, `search_primary_provider`, `search_fallback_provider`,
+  `search_provider_strategy`, `search_max_credits_per_run`.
+* Extend `discovery_provider` typing without breaking existing values.
+* Record provider/fallback on `TopicSource.metadata` and workflow metadata.
+* `tool_health.py`: add Tavily, keep DuckDuckGo.
+
+**Frontend**
+* Settings page: search provider section (primary/fallback/strategy/credit cap),
+  read-only key status (`configured`).
+* Monitoring: show provider used + fallback count per run.
+
+**DB/migrations**
+* Optional seed rows in `runtime_settings` only.
+
+**Acceptance**
+* With Tavily configured, a discovery run uses Tavily; on a simulated 429 it
+  falls back to DuckDuckGo exactly once and records the reason.
+* With Tavily unconfigured, behaviour is unchanged (DuckDuckGo).
+* No key appears in logs, API responses or traces.
+
+**Tests**
+* New `test_tavily_provider.py`, `test_search_fallback.py` (mocked HTTP).
+* Existing discovery tests green.
+
+**Dependencies:** Phase 2 (provenance), Phase 0.
+**Risks:** paid credits. Mock in tests; cap credits per run; document cost.
+
+---
+
+### Phase 4 — Unified tool registry + execution logging
+
+**Goal:** every external call is discoverable and attributable.
+
+**Backend**
+* `app/tools/registry.py` descriptors + `execute_tool()` wrapper.
+* Wrap existing tools (search, youtube, rss, fetch, extract, llm, images,
+  telegram) without changing their internals.
+* `tool_executions` model/repository/service; bounded redacted summaries.
+* MCP server generates tools from the registry; keep existing tool names stable.
+* `GET /tools` (descriptors) and `GET /tools/executions` (filters).
+
+**Frontend**
+* Monitoring: per-workflow tool timeline (tool, provider, duration, retries,
+  status, credits).
+* Admin: registry view with capability/config status.
+
+**DB/migrations**
+* `…_tool_executions`.
+
+**Acceptance**
+* A discovery + research run produces one execution row per external call with
+  cycle/topic/workflow attribution.
+* MCP and UI call the same implementation; names unchanged.
+* No secret or raw payload stored.
+
+**Tests**
+* New `test_tool_registry.py`.
+* Existing `test_cancellation_trace_health.py`, MCP smoke tests green.
+
+**Dependencies:** Phase 3 (search tool), Phase 2.
+**Risks:** write amplification. Keep summaries bounded and writes batched per
+call, not per token.
+
+---
+
+### Phase 5 — Smart progressive research
+
+**Goal:** shallow → cache → deep-after-approval → gap → supplementary → brief.
+
+**Backend**
+* `ResearchPlanner`: shallow plan from topic sources + registry cache.
+* Cache-first evidence assembly; report `cached_sources` / `fresh_sources`.
+* Gap analysis against brief requirements; bounded supplementary queries with
+  recorded reasons and hard caps.
+* Persist `research_metadata` on run/brief; keep `validation_status` semantics.
+* `GET /cycles/{id}/research/plan`, `POST /cycles/{id}/research/gaps`.
+* Ensure deep research only runs for approved topics (existing gate) and never
+  auto-approves a brief that fails validation.
+
+**Frontend**
+* Research tab: plan preview, cache-hit badge, gap queries, supplementary rounds,
+  validation status.
+* Clear "why this query" explanation per supplementary search.
+
+**DB/migrations**
+* None required (JSONB metadata); document the schema.
+
+**Acceptance**
+* Second research run for a similar topic reuses cached extractions and reports
+  them.
+* A deliberately thin brief triggers at most the configured supplementary
+  rounds, then `needs_review`.
+* No unbounded loop.
+
+**Tests**
+* New `test_progressive_research.py`.
+* Existing `test_phase1_research_*.py` green.
+
+**Dependencies:** Phases 2, 3, 4.
+**Risks:** cache staleness. TTL + content hash + explicit `fetched_at` in brief.
+
+---
+
+### Phase 6 — Policy-driven orchestration & parallel generation
+
+**Goal:** automate low-risk transitions; make `*_processes` real; keep gates.
+
+**Backend**
+* `automation_policies` model + `GET/PUT /automation-policies`.
+* Default = current behaviour; optional transitions: selections→generation,
+  generation→QC. Gates never auto-approved.
+* Bounded parallel content generation sized by `content_processes`, with
+  per-item isolation and aggregated status.
+* Audit event per automatic transition (`actor="system"`).
+
+**Frontend**
+* Admin automation policy editor with explicit "human gates are never
+  automated" copy.
+* Content tab: parallel progress and per-item status.
+
+**DB/migrations**
+* `…_automation_policies`.
+
+**Acceptance**
+* With no policy rows, behaviour is identical to baseline.
+* Enabling selections→generation enqueues one workflow and still requires human
+  content review.
+* Parallel generation respects the configured bound and reports partial
+  failures.
+
+**Tests**
+* New `test_automation_policies.py`, `test_parallel_content.py`.
+* Existing `test_content_generation.py`, `test_phase1_worker.py` green.
+
+**Dependencies:** Phase 4 (attribution), Phase 5.
+**Risks:** concurrency bugs. Start with a small bound, deterministic tests with
+fake LLM, and per-item transactions.
+
+---
+
+### Phase 7 — Image workflow A + B administration
+
+**Goal:** both image paths converge on one review gate; Super-Admin manages
+providers in-site.
+
+**Backend**
+* Complete `image_provider_configs` admin CRUD + model list + test connection.
+* Keys stored as env-var names only; resolve at call time.
+* Per-project default provider/model; fallback to env.
+* Unified asset provenance (workflow A manual upload vs workflow B generated).
+
+**Frontend**
+* Admin → image providers (list/create/edit/test/default), secret status only.
+* Visual review queue covering uploaded and generated assets.
+* Prompt approval remains a human gate.
+
+**DB/migrations**
+* Extend `image_provider_configs` if needed (`is_default`, `models`, `last_tested_at`).
+
+**Acceptance**
+* Super-Admin can add a provider, set a default and generate an image without a
+  code change.
+* API never returns the key; uploads still validated.
+* Manual upload and generation both appear in one review queue.
+
+**Tests**
+* New `test_image_provider_admin.py`.
+* Existing `test_phase1_visual.py` green.
+
+**Dependencies:** Phase 4 (tool logging).
+**Risks:** provider drift; keep adapters thin and test with mocked HTTP.
+
+---
+
+### Phase 8 — Content types & publishing consolidation
+
+**Goal:** four content types, one publishing surface, correct naming.
+
+**Backend**
+* Verify/limit channels to Telegram, Blog, Reels, YouTube (no new channels).
+* `GET /publishing/overview` aggregating Telegram + Blog jobs, policies,
+  attempts, final-approval state.
+* No change to the final-approval gate or idempotency.
+
+**Frontend**
+* Rename nav to **مدیریت انتشار تلگرام و بلاگ**.
+* `/publishing` shows both channels with filters and per-job detail.
+* Blog studio links stay intact.
+
+**DB/migrations**
+* None (read model over existing tables).
+
+**Acceptance**
+* Only four content types are producible.
+* Publishing page lists Telegram and Blog jobs in one place.
+* Existing Telegram/blog tests green.
+
+**Tests**
+* New `test_publishing_overview.py`.
+* Existing `test_phase6_telegram.py`, `test_phase5_blog.py` green.
+
+**Dependencies:** Phases 6, 7.
+**Risks:** label-only changes can hide permission gaps — verify RBAC on the
+overview endpoint.
+
+---
+
+### Phase 9 — Settings completeness & observability polish
+
+**Goal:** every runtime setting is admin-editable; traces show tool-level detail.
+
+**Backend**
+* Expose all 16 settings via `PUT /writer-config/limits` (add the four
+  `*_target_default` keys; do not reset existing rows).
+* Additive search/automation/cache settings with bounds.
+* Extend `pipeline_trace.py` with tool-execution entries (read-only, derived).
+* Dashboard metrics: cache hit rate, fallback rate, tool error rate, cost.
+
+**Frontend**
+* Settings page grouped by stage; all settings editable.
+* Monitoring: tool timeline + cost/credits summary.
+* Dashboard: pipeline health cards.
+
+**DB/migrations**
+* None (reads existing tables/settings).
+
+**Acceptance**
+* All 16 original keys round-trip through the API and persist.
+* Trace shows tool calls with durations and providers.
+* No setting is reset by the change.
+
+**Tests**
+* Extend `test_phase1_runtime_targets.py`, `test_cancellation_trace_health.py`.
+* Full suite green.
+
+**Dependencies:** Phases 3–8.
+**Risks:** settings contract drift; add a test enumerating `DEFAULT_LIMITS`.
+
+---
+
+### Phase 10 — Hardening, docs, full verification
+
+**Goal:** security regression coverage, documentation, and a clean full run.
+
+**Backend**
+* Prompt-injection regression test (source text cannot alter instructions).
+* SSRF tests for new fetch paths.
+* Upload rejection tests (SVG/HTML disguised as image).
+* Secret-leak tests for every new provider/admin endpoint.
+
+**Frontend**
+* Accessibility pass on new pages (labels, focus, keyboard, contrast).
+* `typecheck` + `build`.
+
+**Docs**
+* Update `docs/SPEC.md`, `docs/PROJECT_STATUS.md`, this plan's §16.
+* Document new env vars, migrations, runbook steps.
+
+**Acceptance**
+* Full backend suite green with output recorded.
+* Frontend typecheck/build green.
+* No secret in repo; `.env.example` complete.
+* All mandate items in §2 either ✅ or explicitly deferred with a reason.
+
+**Tests**
+* Full backend suite + new security tests.
+
+**Dependencies:** all prior phases.
+**Risks:** scope creep; freeze features and only fix defects in this phase.
+
+---
+
+## 13. Risks & mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Registry dual-write diverges | Data inconsistency | Additive FKs + backfill; keep old reads until parity tests pass |
+| Tavily credits burned by tests | Cost | Mock HTTP; cap `search_max_credits_per_run`; no live calls in CI |
+| Fallback masks systemic failure | Silent degradation | Record `fallback_reason`; surface fallback rate in monitoring |
+| Research cache serves stale facts | Quality | TTL + content hash + `fetched_at` in brief; reviewer sees cache age |
+| Parallel generation races | Corrupt items | Per-item transactions, bounded pool, aggregated status |
+| Automation over-reaches | Bypassed human gate | Policy defaults to today's behaviour; explicit gate tests |
+| Migration ordering mistakes | Deploy failure | One migration per phase, chained from `a7b8c9d0e1f2` |
+| Frontend regressions without tests | Broken UX | Typecheck/build every phase; route smoke checks |
+| Secret leakage in logs | Security | Redacted summaries; secret-leak tests; `SecretStr` everywhere |
+
+---
+
+## 14. Non-goals / explicit exclusions
+
+* No screenshot/image ingestion into discovery or research.
+* No Reddit integration.
+* No new content channels beyond Telegram, Blog, Reels, YouTube.
+* No replacement of the durable DB queue with Celery/Redis.
+* No destructive schema rewrite of `input_sources`/`topics`.
+* No auto-approval of topics, selections, content, images or publishing.
+* No frontend framework or UI dependency added.
+
+---
+
+## 15. Open decisions (resolve only if they block a phase)
+
+1. **Search credit cap default** — proposed `search_max_credits_per_run = 20`
+   (runtime setting, admin-editable). Confirm before Phase 3 if cost matters.
+2. **Cache TTL default** — proposed 30 days for extracted text, 7 days for
+   snippets. Confirm before Phase 5.
+3. **Automation default** — proposed "off" (identical to baseline) with an
+   admin opt-in. Confirm before Phase 6.
+4. **Parallel generation default** — keep `content_processes = 2` (existing
+   persisted value) and honour it. No change unless requested.
+
+---
+
+## 16. Progress log
+
+> Update this table after every phase. Record the exact commands run and the
+> real result. Do not mark `DONE` without evidence.
+
+| Phase | Status | Date | Evidence / notes |
+|---|---|---|---|
+| 0 — Baseline & safety net | DONE | 2026-11-25 | Plan created; `TAVILY_API_KEY` placeholder added to `.env.example`; full suite **413 passed** (201s) |
+| 1 — Unified navigation & cycle UX shell | DONE | 2026-11-25 | Sidebar consolidated (`/cycles`, `/sources`), publishing renamed, grouped cycle tabs, `/sources` shell; `typecheck` + `build` green |
+| 2 — Unified Source Registry | NOT_STARTED | — | — |
+| 3 — Tavily primary + DDG fallback | NOT_STARTED | — | — |
+| 4 — Tool registry + execution logging | NOT_STARTED | — | — |
+| 5 — Smart progressive research | NOT_STARTED | — | — |
+| 6 — Policy orchestration + parallel generation | NOT_STARTED | — | — |
+| 7 — Image workflow A + B admin | NOT_STARTED | — | — |
+| 8 — Content types & publishing consolidation | NOT_STARTED | — | — |
+| 9 — Settings completeness & observability | NOT_STARTED | — | — |
+| 10 — Hardening, docs, full verification | NOT_STARTED | — | — |
+
+### Baseline record
+
+* Commit: `61658a0`
+* Migration head: `a7b8c9d0e1f2`
+* Backend tests: **413 passed in 201.48s** (2026-11-25)
+  `DATABASE_URL=postgresql+psycopg://cafetadris:change-me@127.0.0.1:5433/cafetadris_test .venv/bin/pytest -q`
+* Frontend: `npm run typecheck` and `npm run build` **green** (2026-11-25), `/sources` included in the route list
