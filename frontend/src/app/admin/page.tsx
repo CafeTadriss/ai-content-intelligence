@@ -17,7 +17,7 @@ import {
   SectionCard,
   StatCard,
 } from "@/components/ui";
-import { apiGet, apiPatch, apiPost, errorMessage } from "@/lib/api";
+import { apiDelete, apiGet, apiPatch, apiPost, errorMessage } from "@/lib/api";
 import { roleLabel } from "@/lib/auth";
 import { faDate, faNumber } from "@/lib/format";
 import type {
@@ -27,9 +27,7 @@ import type {
   CountBucket,
   LLMUsagePage,
   UserAccount,
-  UserRole,
 } from "@/lib/types";
-import { USER_ROLES } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 const PAGE_SIZE = 20;
@@ -381,9 +379,32 @@ function UsersTab() {
   const categories = useResource<Category[]>("admin:users:categories", () => apiGet<Category[]>("/categories"));
   const [selected, setSelected] = useState<UserAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { user } = useAuth();
   const { push } = useToast();
 
+  // Guarded server-side too; hidden here so the signed-in admin cannot delete
+  // their own account by accident.
+  const currentUserId = user?.user_id ?? null;
+
   const categoryName = new Map((categories.data ?? []).map((category) => [category.id, category.name]));
+
+  async function deleteUser(account: UserAccount) {
+    setDeletingId(account.id);
+    setError(null);
+    try {
+      await apiDelete(`/auth/users/${account.id}`);
+      setConfirmDeleteId(null);
+      if (selected?.id === account.id) setSelected(null);
+      push({ title: "کاربر حذف شد", description: `حساب «${account.username}» حذف شد.`, tone: "success" });
+      users.reload();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   return (
     <>
@@ -442,16 +463,55 @@ function UsersTab() {
                       </td>
                       <td className="tiny">{faDate(account.last_login_at)}</td>
                       <td>
-                        <button
-                          type="button"
-                          className="button button-ghost button-small"
-                          onClick={() => {
-                            setSelected(account);
-                            setError(null);
-                          }}
-                        >
-                          ویرایش
-                        </button>
+                        <div className="button-row">
+                          <button
+                            type="button"
+                            className="button button-ghost button-small"
+                            onClick={() => {
+                              setSelected(account);
+                              setError(null);
+                            }}
+                          >
+                            ویرایش
+                          </button>
+                          {confirmDeleteId === account.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="button button-small button-danger"
+                                onClick={() => deleteUser(account)}
+                                disabled={deletingId === account.id}
+                              >
+                                {deletingId === account.id ? "در حال حذف…" : "تأیید حذف"}
+                              </button>
+                              <button
+                                type="button"
+                                className="button button-ghost button-small"
+                                onClick={() => setConfirmDeleteId(null)}
+                                disabled={deletingId === account.id}
+                              >
+                                انصراف
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button-ghost button-small"
+                              onClick={() => {
+                                setConfirmDeleteId(account.id);
+                                setError(null);
+                              }}
+                              disabled={deletingId === account.id || account.id === currentUserId}
+                              title={
+                                account.id === currentUserId
+                                  ? "حسابِ واردشده قابل حذف نیست"
+                                  : "حذف دائمی این حساب"
+                              }
+                            >
+                              حذف
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -516,9 +576,17 @@ function CreateUserForm({
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole>("editor");
-  const [categoryIds, setCategoryIds] = useState<string[]>([]);
+  // ``null`` = untouched; the default is the first active category so a fresh
+  // list from the database fills the select without extra clicks.
+  const [roleSelection, setRoleSelection] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const activeCategories = categories.filter((category) => category.is_active);
+  const effectiveSelection = roleSelection ?? (activeCategories[0] ? `category:${activeCategories[0].id}` : "admin");
+  const selectedCategory =
+    effectiveSelection.startsWith("category:")
+      ? activeCategories.find((category) => `category:${category.id}` === effectiveSelection) ?? null
+      : null;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -528,16 +596,16 @@ function CreateUserForm({
         username: username.trim().toLowerCase(),
         email: email.trim() || null,
         password,
-        role,
+        role: selectedCategory ? "editor" : "admin",
         full_name: fullName.trim() || null,
-        category_ids: role === "admin" ? [] : categoryIds,
+        category_ids: selectedCategory ? [selectedCategory.id] : [],
       });
       onCreated(`کاربر «${username.trim().toLowerCase()}» ساخته شد.`);
       setUsername("");
       setEmail("");
       setFullName("");
       setPassword("");
-      setCategoryIds([]);
+      setRoleSelection(null);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {
@@ -546,7 +614,10 @@ function CreateUserForm({
   }
 
   return (
-    <SectionCard title="ساخت کاربر تازه" description="نام کاربری و رمز عبور فقط توسط مدیر ارشد تعیین می‌شود">
+    <SectionCard
+      title="ساخت کاربر تازه"
+      description="نام کاربری و رمز عبور فقط توسط مدیر ارشد تعیین می‌شود"
+    >
       <form className="stack" onSubmit={submit}>
         <Field label="نام کاربری" hint="۳ تا ۱۵۰ نویسه؛ حروف کوچک انگلیسی، رقم، نقطه، خط تیره">
           <input
@@ -576,17 +647,28 @@ function CreateUserForm({
             dir="ltr"
           />
         </Field>
-        <Field label="نقش">
-          <select value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
-            {USER_ROLES.map((item) => (
-              <option key={item} value={item}>
-                {roleLabel(item)}
+        <Field
+          label="نقش"
+          hint="فهرست نقش‌ها از دسته‌بندی‌های سیستم خوانده می‌شود؛ با افزودن دستهٔ تازه، مسؤول آن هم قابل ساخت است"
+        >
+          <select
+            value={effectiveSelection}
+            onChange={(event) => setRoleSelection(event.target.value)}
+          >
+            <option value="admin">مدیر ارشد</option>
+            {activeCategories.map((category) => (
+              <option key={category.id} value={`category:${category.id}`}>
+                مسؤول {category.name}
               </option>
             ))}
           </select>
         </Field>
-        {role !== "admin" ? (
-          <CategoryChecks categories={categories} selected={categoryIds} onChange={setCategoryIds} />
+        {activeCategories.length === 0 ? (
+          <p className="muted small">دسته‌بندی فعالی وجود ندارد؛ فعلاً فقط مدیر ارشد قابل ساخت است.</p>
+        ) : selectedCategory ? (
+          <p className="muted small">
+            مسؤول فقط دستهٔ «{selectedCategory.name}» را مدیریت می‌کند.
+          </p>
         ) : (
           <p className="muted small">مدیر ارشد به همه دسته‌ها دسترسی دارد.</p>
         )}
@@ -612,23 +694,56 @@ function EditUserForm({
   onError: (message: string) => void;
 }) {
   const [username, setUsername] = useState(account.username);
-  const [role, setRole] = useState(account.role);
   const [isActive, setIsActive] = useState(account.is_active);
   const [fullName, setFullName] = useState(account.full_name ?? "");
   const [categoryIds, setCategoryIds] = useState<string[]>(account.category_ids);
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const activeCategories = categories.filter((category) => category.is_active);
+
+  // The current account state is only expressible as one select option when it
+  // is admin or an editor scoped to exactly one active category; anything else
+  // (legacy reviewer/viewer, multi- or un-scoped editors) keeps a fallback
+  // option so the select never misrepresents what the account actually has.
+  function initialSelection(): string {
+    if (account.role === "admin") return "admin";
+    if (
+      account.role === "editor" &&
+      account.category_ids.length === 1 &&
+      activeCategories.some((category) => category.id === account.category_ids[0])
+    ) {
+      return `category:${account.category_ids[0]}`;
+    }
+    return "legacy";
+  }
+
+  const [roleSelection, setRoleSelection] = useState(initialSelection);
+  const needsLegacyOption = initialSelection() === "legacy";
+  const legacyLabel =
+    account.role === "editor"
+      ? "مدیر محتوا (تنظیم دستی دسته‌ها)"
+      : `${roleLabel(account.role)} (نقش فعلی)`;
+  const selectedCategory =
+    roleSelection.startsWith("category:")
+      ? activeCategories.find((category) => `category:${category.id}` === roleSelection) ?? null
+      : null;
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
+      const rolePayload =
+        roleSelection === "admin"
+          ? { role: "admin", category_ids: [] as string[] }
+          : roleSelection.startsWith("category:")
+            ? { role: "editor", category_ids: [roleSelection.slice("category:".length)] }
+            : { role: account.role, category_ids: categoryIds };
       await apiPatch<UserAccount>(`/auth/users/${account.id}`, {
         username: username.trim().toLowerCase(),
-        role,
+        ...rolePayload,
         is_active: isActive,
         full_name: fullName.trim() || null,
-        category_ids: role === "admin" ? [] : categoryIds,
         new_password: newPassword.trim() || undefined,
       });
       onSaved(`حساب «${username.trim().toLowerCase()}» به‌روزرسانی شد.`);
@@ -664,23 +779,37 @@ function EditUserForm({
         <Field label="نام و نام خانوادگی">
           <input value={fullName} onChange={(event) => setFullName(event.target.value)} />
         </Field>
-        <Field label="نقش">
-          <select value={role} onChange={(event) => setRole(event.target.value)}>
-            {USER_ROLES.map((item) => (
-              <option key={item} value={item}>
-                {roleLabel(item)}
+        <Field
+          label="نقش"
+          hint="فهرست نقش‌ها از دسته‌بندی‌های سیستم خوانده می‌شود"
+        >
+          <select
+            value={roleSelection}
+            onChange={(event) => setRoleSelection(event.target.value)}
+          >
+            <option value="admin">مدیر ارشد</option>
+            {activeCategories.map((category) => (
+              <option key={category.id} value={`category:${category.id}`}>
+                مسؤول {category.name}
               </option>
             ))}
+            {needsLegacyOption ? <option value="legacy">{legacyLabel}</option> : null}
           </select>
         </Field>
         <label className="check-row">
           <input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
           حساب فعال باشد
         </label>
-        {role !== "admin" ? (
+        {roleSelection === "admin" ? (
+          <p className="muted small">مدیر ارشد به همه دسته‌ها دسترسی دارد.</p>
+        ) : selectedCategory ? (
+          <p className="muted small">
+            مسؤول فقط دستهٔ «{selectedCategory.name}» را مدیریت می‌کند.
+          </p>
+        ) : account.role === "editor" ? (
           <CategoryChecks categories={categories} selected={categoryIds} onChange={setCategoryIds} />
         ) : (
-          <p className="muted small">مدیر ارشد به همه دسته‌ها دسترسی دارد.</p>
+          <p className="muted small">نقش فعلی این حساب بدون تغییر حفظ می‌شود.</p>
         )}
         <Field label="رمز جدید (اختیاری)" hint="در صورت خالی‌بودن، رمز فعلی حفظ می‌شود">
           <input

@@ -581,6 +581,101 @@ def test_login_rate_limiting_blocks_after_repeated_failures(rbac_client) -> None
         AuthService._blocked_logins.clear()
 
 
+# --------------------------------------------------------------------- user deletion
+
+
+def test_admin_can_delete_user_and_access_is_revoked(rbac_client) -> None:
+    client, tokens, category_ids = rbac_client
+    created = client.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "doomed.manager",
+            "email": "doomed@example.com",
+            "password": "doomed-password-123",
+            "role": "editor",
+            "category_ids": [str(category_ids["ai"])],
+        },
+        headers=_headers(tokens["admin"]),
+    )
+    assert created.status_code == 201, created.text
+    user_id = created.json()["id"]
+
+    # A token issued before deletion must stop working afterwards.
+    token_before = _login(client, "doomed.manager", "doomed-password-123")
+    assert token_before
+
+    deleted = client.delete(f"/api/v1/auth/users/{user_id}", headers=_headers(tokens["admin"]))
+    assert deleted.status_code == 204
+
+    listing = client.get("/api/v1/auth/users", headers=_headers(tokens["admin"]))
+    assert listing.status_code == 200
+    assert all(account["id"] != user_id for account in listing.json())
+
+    revoked = client.post(
+        "/api/v1/auth/login", json={"username": "doomed.manager", "password": "doomed-password-123"}
+    )
+    assert revoked.status_code == 401
+
+    stale = client.get("/api/v1/cycles", headers=_headers(token_before))
+    assert stale.status_code == 401
+
+    # The category-scope link rows cascade away with the account.
+    from app.db.session import SessionLocal
+    from app.models.intelligence import UserCategory
+
+    with SessionLocal() as session:
+        remaining = session.scalars(select(UserCategory).where(UserCategory.user_id == UUID(user_id))).all()
+        assert remaining == []
+
+    # The deletion is audited like every other governance change.
+    audit = client.get(
+        "/api/v1/admin/audit-events", params={"event_type": "user_deleted"}, headers=_headers(tokens["admin"])
+    )
+    assert audit.status_code == 200
+    assert audit.json()["total"] >= 1
+
+
+def test_admin_cannot_delete_own_account(rbac_client) -> None:
+    client, tokens, _ = rbac_client
+    me = client.get("/api/v1/auth/me", headers=_headers(tokens["admin"]))
+    admin_id = me.json()["user_id"]
+
+    response = client.delete(f"/api/v1/auth/users/{admin_id}", headers=_headers(tokens["admin"]))
+    assert response.status_code == 422
+    assert "own account" in response.json()["error"]["message"].lower()
+
+    # Non-admins cannot delete anyone, least of all an admin.
+    forbidden = client.delete(f"/api/v1/auth/users/{admin_id}", headers=_headers(tokens["ai"]))
+    assert forbidden.status_code == 403
+
+
+def test_last_active_admin_cannot_be_deleted(db, seeded) -> None:
+    """The service-level guard also protects CLI/scripts that skip the API layer.
+
+    The self-delete guard needs the acting principal; the last-admin guard
+    deliberately does not, so a system script cannot remove the last admin.
+    """
+    from app.core.errors import BusinessRuleError
+    from app.db.session import SessionLocal
+    from app.models.intelligence import User
+    from app.services.auth import AuthService
+
+    with SessionLocal() as session:
+        service = AuthService(session)
+        admins = [
+            account
+            for account in service.list_users()
+            if account.role == UserRole.ADMIN.value and account.is_active
+        ]
+        assert len(admins) == 1
+        try:
+            service.delete_user(user_id=admins[0].id)
+        except BusinessRuleError as error:
+            assert "last active admin" in str(error)
+        else:
+            pytest.fail("Deleting the last active admin must be rejected.")
+
+
 def test_seed_initial_users_is_env_driven_and_idempotent(db, seeded, monkeypatch) -> None:
     from app.db.session import SessionLocal
     from app.models.intelligence import User

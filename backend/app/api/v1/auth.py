@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, client_ip, get_current_principal, require_admin
@@ -183,6 +183,22 @@ def update_user(
         actor=actor,
     )
     return _read_user(user)
+
+
+@router.delete("/auth/users/{user_id}", status_code=204)
+def delete_user(
+    user_id: uuid.UUID,
+    db: DbSession,
+    principal: Annotated[object, Depends(get_current_principal)],
+    _guard: Annotated[None, Depends(require_admin)],
+) -> Response:
+    actor = principal.username if principal is not None else "system"
+    AuthService(db).delete_user(
+        user_id=user_id,
+        actor=actor,
+        acting_user_id=principal.user_id if principal is not None else None,
+    )
+    return Response(status_code=204)
 
 
 __all__ = ["router"]

@@ -391,6 +391,45 @@ class AuthService:
         self.db.commit()
         return user
 
+    def delete_user(
+        self,
+        *,
+        user_id: uuid.UUID,
+        actor: str = "system",
+        acting_user_id: uuid.UUID | None = None,
+    ) -> None:
+        """Permanently delete an account (super admin only).
+
+        Guards keep the system reachable: nobody can delete their own account
+        and the last active admin cannot be deleted. ``user_categories`` rows
+        cascade through the FK; audit history stays because ``actor`` is a
+        plain string column, so past events keep their attribution.
+        """
+        user = self.get(user_id)
+        if user is None:
+            raise BusinessRuleError("User not found.")
+        if acting_user_id is not None and user.id == acting_user_id:
+            raise BusinessRuleError("You cannot delete your own account.")
+        if user.role == UserRole.ADMIN.value and user.is_active:
+            active_admins = sum(
+                1
+                for account in self.list_users()
+                if account.role == UserRole.ADMIN.value and account.is_active
+            )
+            if active_admins <= 1:
+                raise BusinessRuleError("The last active admin account cannot be deleted.")
+        details = {"username": user.username, "role": user.role}
+        self.db.delete(user)
+        self.db.flush()
+        self.audit.add(
+            event_type="user_deleted",
+            entity_type="user",
+            entity_id=user_id,
+            actor=actor,
+            details=details,
+        )
+        self.db.commit()
+
     # -------------------------------------------------- login rate limiting
     #
     # In-process sliding window; adequate for the single-node deployment this
