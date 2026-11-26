@@ -80,8 +80,8 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | ✅ planner + gap loop + cache-first | `services/research_planner.py`, `services/research.py` | 5 ✅ |
 | 12 | Unified tool registry/MCP with metadata | ✅ 9 ToolSpecs, MCP logged | `app/tools/registry.py`, `app/mcp/` | 4 ✅ |
 | 13 | Structured tool-execution logging (no secrets) | ✅ `tool_executions` + redaction | `app/tools/executions.py` | 4 ✅ |
-| 14 | Image workflow A: prompt + manual upload | ✅ | `services/visual.py`, `providers/images/` | 7 |
-| 15 | Image workflow B: in-site AI generation, Super-Admin config | 🟡 provider row exists; UI/credential management incomplete | `models/settings.py`, `/visual/*`, `/admin` | 7 |
+| 14 | Image workflow A: prompt + manual upload | ✅ + admin provenance UI | `services/visual.py`, `providers/images/` | 7 ✅ |
+| 15 | Image workflow B: in-site AI generation, Super-Admin config | ✅ full provider CRUD + default + test + models in-site | `models/intelligence.py` (`ImageProviderConfig`), `/settings/image-providers/*`, `/admin` | 7 ✅ |
 | 16 | Content types: Telegram post, Blog article, Reels script, YouTube script only | ✅ | `models/enums.py` (`ContentChannel`) | 8 |
 | 17 | Rename "Telegram Publishing" → **Telegram & Blog Publishing Management** | ❌ label is "انتشار تلگرام" | `sidebar.tsx` | 8 |
 | 18 | Do not process screenshots/images as input | ✅ (not implemented) | — | 🔒 |
@@ -1075,7 +1075,7 @@ overview endpoint.
 | 4 — Tool registry + execution logging | DONE | 2026-11-25 | `app/tools/*` registry+logger, `tool_executions` migration `c8d9e0f1a2b3`, `GET /tools` + `/tools/executions`, monitoring `tools` block, admin "ابزارها" tab, ToolTimeline; **455 passed**; ruff clean; `typecheck`+`build` green |
 | 5 — Smart progressive research | DONE | 2026-11-25 | `ResearchPlanner` + gap analysis + bounded supplementary round (runtime-capped, reason-recorded), cache/fresh counters, plan & gaps endpoints, research-tab plan/gaps UI; **468 passed**; typecheck+build green |
 | 6 — Policy orchestration + parallel generation | DONE | 2026-11-26 | `automation_policies` (migration `d9e0f1a2b3c4`), `GET/PUT /automation-policies`, auto-advance selections→generation (readiness-gated), auto-QC after generation, parallel generation sized by `content_processes` with per-item isolation; **484 passed** in 231s; ruff clean; typecheck+build green; live stack verified (GET/PUT 200, plan/gaps 200, migration applied) |
-| 7 — Image workflow A + B admin | NOT_STARTED | — | — |
+| 7 — Image workflow A + B admin | DONE | 2026-11-26 | `image_provider_configs` + `is_default`/`models`/`last_tested_at` (migration `e0f1a2b3c4d5`), admin CRUD + DELETE + set-default + connection test + model list (keys stay env-var names, `key_configured` boolean only), default→active→env resolution order, admin «تصاویر» tab; **492 passed** in 381s; ruff clean; typecheck+build green |
 | 8 — Content types & publishing consolidation | NOT_STARTED | — | — |
 | 9 — Settings completeness & observability | NOT_STARTED | — | — |
 | 10 — Hardening, docs, full verification | NOT_STARTED | — | — |
@@ -1283,3 +1283,44 @@ executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   `GET /writer-config/limits` exposes `content_processes` (bound 1–8) and
   `research_max_supplementary_queries` (bound 0–20); `/health/ready` ready and
   frontend `/admin` 200.
+
+### Phase 7 record (2026-11-26)
+
+* Data model: `ImageProviderConfig` gained `is_default` (exactly one
+  deployment default), `models` (JSONB list for the admin dropdown) and
+  `last_tested_at` — migration `e0f1a2b3c4d5_image_provider_admin.py` (head,
+  revises `d9e0f1a2b3c4`). The key remains an env-var **name**; nothing
+  secret is stored or returned.
+* Provider resolution (`services/visual.py::_active_provider_config`): the
+  default row (must be active) wins, then any active row, then the transient
+  `env` fallback — so a Super-Admin choice changes generation without a code
+  change, and the env-var fallback from earlier phases still works.
+* Service: `create/update_provider_config` accept `models`/`is_default`
+  (setting a default also activates the row and clears the others);
+  `set_default_provider_config`; `delete_provider_config`;
+  `test_provider_config` (mock → local ok; real providers → authenticated
+  `GET {base_url}/models` with an 8s timeout via `httpx`, scheme-checked;
+  records `last_tested_at` on success *and* failure, outcome returned not
+  persisted); `list_provider_models` (live list, else the saved `models`
+  list with `source: configured`). `resolve_api_key` is now public in
+  `providers/images/factory.py`.
+* API (`/settings/image-providers`): `POST …/{id}/test`,
+  `GET …/{id}/models`, `POST …/{id}/default`, `DELETE …/{id}` (all admin),
+  plus `key_configured` on every read — a boolean, never the value. Writes
+  are admin-only (403 otherwise); the list stays editor-visible.
+* Frontend: admin «تصاویر» tab (`image-providers-panel.tsx`) — provider table
+  with key status («کلید تنظیم شده/تنظیم نشده»), default/active badges,
+  per-row test (latency or error preview), live model listing, set-default,
+  edit (name fixed while editing) and delete; create/edit form explains that
+  only the env-var *name* belongs here. The per-item visual panel already
+  renders workflow A (upload) and B (generated) in one review list with
+  source badges — the unified review gate from the plan.
+* Tests: `tests/test_image_provider_admin.py` (8) — CRUD lifecycle with
+  key never echoed, RBAC (editor 403 on all writes, list visible), single
+  default + default-implies-active, connection probe (mock ok +
+  missing-key failure naming the env var without leaking), model-list
+  fallback to the configured list, generation uses the default row (spy on
+  `_active_provider_config`), upload+generate in one asset list with
+  provenance. `test_phase1_visual.py` key-set assertion extended with the
+  four new safe fields. Full suite **492 passed in 381.00s**; ruff clean;
+  frontend typecheck + build green.

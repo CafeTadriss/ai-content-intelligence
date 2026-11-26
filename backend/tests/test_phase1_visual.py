@@ -131,6 +131,12 @@ def test_provider_config_api_never_returns_a_key(client, item, mock_provider_con
             "api_key_env_var",
             "extra_settings",
             "is_active",
+            # Phase 7 admin fields: default flag, selectable models, test
+            # timestamp and a boolean saying the env var holds a value.
+            "is_default",
+            "models",
+            "key_configured",
+            "last_tested_at",
             "created_at",
         }
         assert "api_key" not in config

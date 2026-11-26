@@ -173,6 +173,13 @@ class ImageProviderConfig(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     api_key_env_var: Mapped[str] = mapped_column(String(120), nullable=False)
     extra_settings: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Phase 7: the deployment's default provider (exactly one), the model
+    # names a Super-Admin can pick from in the UI, and when the connection
+    # was last tested. Only these three columns were added; the key still
+    # lives exclusively in the named environment variable.
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    models: Mapped[list[Any]] = mapped_column(JSONB, default=list, nullable=False)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ImageGuideline(Base, UUIDPrimaryKeyMixin, TimestampMixin):

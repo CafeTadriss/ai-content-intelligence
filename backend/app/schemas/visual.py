@@ -85,6 +85,10 @@ class ImageProviderConfigCreate(BaseModel):
     # ``referrer``/``title``). API keys are never accepted or stored here.
     extra_settings: dict[str, Any] = Field(default_factory=dict)
     is_active: bool = False
+    # Phase 7: model names a Super-Admin can pick from in the UI, and whether
+    # this row is the deployment default (the default is always also active).
+    models: list[str] = Field(default_factory=list)
+    is_default: bool = False
 
 
 class ImageProviderConfigUpdate(BaseModel):
@@ -93,6 +97,8 @@ class ImageProviderConfigUpdate(BaseModel):
     api_key_env_var: str | None = Field(default=None, max_length=120)
     extra_settings: dict[str, Any] | None = None
     is_active: bool | None = None
+    models: list[str] | None = None
+    is_default: bool | None = None
 
 
 class ImageProviderConfigRead(BaseModel):
@@ -105,7 +111,29 @@ class ImageProviderConfigRead(BaseModel):
     api_key_env_var: str
     extra_settings: dict[str, Any] = Field(default_factory=dict)
     is_active: bool
+    is_default: bool = False
+    models: list[str] = Field(default_factory=list)
+    # True when the named environment variable currently holds a value; the
+    # value itself is never included.
+    key_configured: bool = False
+    last_tested_at: datetime | None = None
     created_at: datetime
+
+
+class ImageProviderTestResult(BaseModel):
+    ok: bool
+    provider_type: str
+    model_name: str
+    latency_ms: int | None = None
+    error: str | None = None
+    tested_at: datetime
+
+
+class ImageProviderModelsResult(BaseModel):
+    models: list[str]
+    # "remote" = fetched live from the provider, "configured" = the admin's
+    # saved list, "none" = nothing available.
+    source: str
 
 
 class ImageGuidelineCreate(BaseModel):

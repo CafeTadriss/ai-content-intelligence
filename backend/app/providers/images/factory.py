@@ -38,7 +38,7 @@ def build_image_provider(config: ImageProviderConfig, settings: Settings) -> Ima
             details={"provider_type": config.provider_type},
         )
 
-    api_key = _resolve_api_key(config, settings)
+    api_key = resolve_api_key(config, settings)
     if not api_key:
         raise BusinessRuleError(
             f"The image API key is missing. Set the '{config.api_key_env_var}' environment "
@@ -68,7 +68,7 @@ def build_image_provider(config: ImageProviderConfig, settings: Settings) -> Ima
     )
 
 
-def _resolve_api_key(config: ImageProviderConfig, settings: Settings) -> str:
+def resolve_api_key(config: ImageProviderConfig, settings: Settings) -> str:
     """Resolve the provider key without ever storing or echoing it.
 
     Resolution order:
@@ -90,6 +90,9 @@ def _resolve_api_key(config: ImageProviderConfig, settings: Settings) -> str:
         if value:
             return value
     return ""
+
+
+_resolve_api_key = resolve_api_key  # backwards-compatible private alias
 
 
 __all__ = ["ImageProviderError", "build_image_provider"]

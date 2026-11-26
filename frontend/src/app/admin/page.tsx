@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { AutomationPolicyPanel } from "@/components/automation-policy-panel";
+import { ImageProvidersPanel } from "@/components/image-providers-panel";
 import { useToast } from "@/components/toast";
 import { ToolExecutionsPanel, ToolRegistryPanel } from "@/components/tool-registry-panel";
 import {
@@ -37,6 +38,7 @@ const PAGE_SIZE = 20;
 const TABS = [
   { key: "overview", label: "نمای کلی" },
   { key: "automation", label: "خودکارسازی" },
+  { key: "images", label: "تصاویر" },
   { key: "audit", label: "رویدادهای حسابرسی" },
   { key: "llm", label: "مصرف مدل‌ها" },
   { key: "tools", label: "ابزارها" },
@@ -102,6 +104,7 @@ function AdminWorkspace() {
 
       {tab === "overview" ? <OverviewTab /> : null}
       {tab === "automation" ? <AutomationTab /> : null}
+      {tab === "images" ? <ImagesTab /> : null}
       {tab === "audit" ? <AuditTab /> : null}
       {tab === "llm" ? <LLMTab /> : null}
       {tab === "tools" ? <ToolsTab /> : null}
@@ -112,6 +115,10 @@ function AdminWorkspace() {
 
 function AutomationTab() {
   return <AutomationPolicyPanel />;
+}
+
+function ImagesTab() {
+  return <ImageProvidersPanel />;
 }
 
 function ToolsTab() {

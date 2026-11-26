@@ -871,7 +871,27 @@ export interface ImageProviderConfig {
   api_key_env_var: string;
   extra_settings: Record<string, unknown>;
   is_active: boolean;
+  // Phase 7: admin fields — the key value itself never appears, only whether
+  // the named environment variable currently holds one.
+  is_default: boolean;
+  models: string[];
+  key_configured: boolean;
+  last_tested_at: string | null;
   created_at: string;
+}
+
+export interface ImageProviderTestResult {
+  ok: boolean;
+  provider_type: string;
+  model_name: string;
+  latency_ms: number | null;
+  error: string | null;
+  tested_at: string;
+}
+
+export interface ImageProviderModelsResult {
+  models: string[];
+  source: "remote" | "configured" | "none";
 }
 
 export interface ImageProviderConfigCreateInput {

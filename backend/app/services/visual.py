@@ -24,14 +24,17 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.errors import BusinessRuleError, NotFoundError
+from app.core.errors import BusinessRuleError, NotFoundError, ProviderError
 from app.models.content import ContentItem
 from app.models.enums import ImageAssetSource, VisualBriefStatus
 from app.models.intelligence import (
@@ -45,6 +48,7 @@ from app.providers.images.factory import (
     DEFAULT_OPENROUTER_BASE_URL,
     DEFAULT_OPENROUTER_MODEL,
     build_image_provider,
+    resolve_api_key,
 )
 from app.providers.storage.local import LocalFileStorage
 from app.repositories.intelligence import AuditRepository
@@ -392,6 +396,8 @@ class VisualService:
         extra_settings: dict[str, Any] | None = None,
         actor: str = "system",
         is_active: bool = False,
+        models: list[str] | None = None,
+        is_default: bool = False,
     ) -> ImageProviderConfig:
         if provider_type not in PROVIDER_TYPES:
             raise BusinessRuleError(
@@ -418,11 +424,15 @@ class VisualService:
             api_key_env_var=api_key_env_var.strip(),
             extra_settings=_sanitize_extra_settings(extra_settings),
             is_active=is_active,
+            models=[m.strip() for m in (models or []) if m.strip()],
+            is_default=False,
         )
         if is_active:
             self._deactivate_others(config)
         self.db.add(config)
         self.db.flush()
+        if is_default:
+            self.set_default_provider_config(config.id, actor=actor)
         self.audit.add(
             event_type="image_provider_config_created",
             entity_type="image_provider_config",
@@ -443,6 +453,8 @@ class VisualService:
         api_key_env_var: str | None = None,
         extra_settings: dict[str, Any] | None = None,
         is_active: bool | None = None,
+        models: list[str] | None = None,
+        is_default: bool | None = None,
     ) -> ImageProviderConfig:
         config = self.db.get(ImageProviderConfig, config_id)
         if config is None:
@@ -455,11 +467,19 @@ class VisualService:
             config.api_key_env_var = api_key_env_var.strip()
         if extra_settings is not None:
             config.extra_settings = _sanitize_extra_settings(extra_settings)
+        if models is not None:
+            config.models = [m.strip() for m in models if m.strip()]
         if is_active is True:
             self._deactivate_others(config)
             config.is_active = True
         elif is_active is False:
             config.is_active = False
+            if config.is_default:
+                config.is_default = False
+        if is_default is True:
+            self.set_default_provider_config(config.id, actor=actor)
+        elif is_default is False and config.is_default:
+            config.is_default = False
         self.audit.add(
             event_type="image_provider_config_updated",
             entity_type="image_provider_config",
@@ -469,6 +489,129 @@ class VisualService:
         )
         self.db.commit()
         return config
+
+    def delete_provider_config(self, config_id: uuid.UUID, *, actor: str = "system") -> None:
+        config = self.db.get(ImageProviderConfig, config_id)
+        if config is None:
+            raise NotFoundError("Image provider configuration not found")
+        name = config.name
+        self.db.delete(config)
+        self.audit.add(
+            event_type="image_provider_config_deleted",
+            entity_type="image_provider_config",
+            entity_id=None,
+            actor=actor,
+            details={"name": name},
+        )
+        self.db.commit()
+
+    def set_default_provider_config(self, config_id: uuid.UUID, *, actor: str = "system") -> ImageProviderConfig:
+        """Mark exactly one row as the deployment default (always also active)."""
+        config = self.db.get(ImageProviderConfig, config_id)
+        if config is None:
+            raise NotFoundError("Image provider configuration not found")
+        config.is_default = True
+        config.is_active = True
+        self.db.flush()
+        for other in self.list_provider_configs():
+            if other.id != config.id:
+                other.is_default = False
+        self.audit.add(
+            event_type="image_provider_config_default_set",
+            entity_type="image_provider_config",
+            entity_id=config.id,
+            actor=actor,
+            details={"name": config.name},
+        )
+        self.db.commit()
+        return config
+
+    def test_provider_config(self, config_id: uuid.UUID, *, actor: str = "system") -> dict[str, Any]:
+        """Probe the provider connectivity; never raises for a failed probe.
+
+        For ``mock`` this is a local check. Real providers get a cheap
+        authenticated ``GET {base_url}/models`` request. ``last_tested_at`` is
+        recorded either way; the outcome is returned, not persisted.
+        """
+        config = self.db.get(ImageProviderConfig, config_id)
+        if config is None:
+            raise NotFoundError("Image provider configuration not found")
+        started = time.monotonic()
+        ok = False
+        error: str | None = None
+        try:
+            build_image_provider(config, self.settings)
+            if config.provider_type == "mock":
+                ok = True
+            else:
+                self._probe_models_endpoint(config)
+                ok = True
+        except Exception as exc:
+            error = str(exc)[:500]
+        latency_ms = int((time.monotonic() - started) * 1000)
+        config.last_tested_at = datetime.now(UTC)
+        self.audit.add(
+            event_type="image_provider_config_tested",
+            entity_type="image_provider_config",
+            entity_id=config.id,
+            actor=actor,
+            details={"ok": ok, "latency_ms": latency_ms},
+        )
+        self.db.commit()
+        return {
+            "ok": ok,
+            "provider_type": config.provider_type,
+            "model_name": config.model_name,
+            "latency_ms": latency_ms if ok else None,
+            "error": error,
+            "tested_at": config.last_tested_at,
+        }
+
+    def list_provider_models(self, config_id: uuid.UUID) -> dict[str, Any]:
+        """Model names for the UI dropdown: live list, else the saved list."""
+        config = self.db.get(ImageProviderConfig, config_id)
+        if config is None:
+            raise NotFoundError("Image provider configuration not found")
+        if config.provider_type == "mock":
+            return {"models": ["mock"], "source": "remote"}
+        try:
+            return {"models": self._probe_models_endpoint(config), "source": "remote"}
+        except Exception:
+            configured = [str(m) for m in (config.models or []) if str(m).strip()]
+            return {"models": configured, "source": "configured" if configured else "none"}
+
+    def _probe_models_endpoint(self, config: ImageProviderConfig) -> list[str]:
+        """Authenticated ``GET {base_url}/models`` with a short timeout."""
+        from urllib.parse import urlsplit
+
+        api_key = resolve_api_key(config, self.settings)
+        if not api_key:
+            raise BusinessRuleError(
+                f"The API key is missing: set the '{config.api_key_env_var}' environment variable.",
+                details={"api_key_env_var": config.api_key_env_var},
+            )
+        base = (config.base_url or "").rstrip("/")
+        if not base or base == "unused":
+            raise BusinessRuleError("A base URL is required to reach this provider.")
+        parts = urlsplit(base)
+        if parts.scheme not in {"http", "https"}:
+            raise BusinessRuleError("The provider base URL must use http or https.")
+        response = httpx.get(
+            f"{base}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=8.0,
+        )
+        if response.status_code != 200:
+            raise ProviderError(f"The provider answered {response.status_code}.")
+        payload = response.json()
+        items = payload.get("data", payload) if isinstance(payload, dict) else payload
+        names: list[str] = []
+        for item in items or []:
+            if isinstance(item, dict) and item.get("id"):
+                names.append(str(item["id"]))
+            elif isinstance(item, str):
+                names.append(item)
+        return names
 
     def _deactivate_others(self, config: ImageProviderConfig) -> None:
         for other in self.list_provider_configs():
@@ -519,6 +662,16 @@ class VisualService:
     # -------------------------------------------------------------- helpers
 
     def _active_provider_config(self) -> ImageProviderConfig:
+        # Phase 7: the explicitly chosen default wins, then any active row,
+        # then the environment fallback — so enabling a default in the admin
+        # UI changes what generates images without a code change.
+        config = (
+            self.db.query(ImageProviderConfig)
+            .filter(ImageProviderConfig.is_default.is_(True), ImageProviderConfig.is_active.is_(True))
+            .first()
+        )
+        if config is not None:
+            return config
         config = (
             self.db.query(ImageProviderConfig)
             .filter(ImageProviderConfig.is_active.is_(True))
