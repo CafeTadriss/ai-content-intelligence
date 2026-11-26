@@ -171,13 +171,13 @@ export function ImageProvidersPanel() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>نام</th>
-                  <th>نوع</th>
-                  <th>مدل</th>
-                  <th>کلید</th>
-                  <th>نقش</th>
-                  <th>آزمون</th>
-                  <th />
+                  <th scope="col">نام</th>
+                  <th scope="col">نوع</th>
+                  <th scope="col">مدل</th>
+                  <th scope="col">کلید</th>
+                  <th scope="col">نقش</th>
+                  <th scope="col">آزمون</th>
+                  <th scope="col" />
                 </tr>
               </thead>
               <tbody>

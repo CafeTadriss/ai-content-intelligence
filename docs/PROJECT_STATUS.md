@@ -100,13 +100,15 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 | ID | Feature | Status | Priority | Files | Notes |
 |---|---|---|---|---|---|
-| SEC-01 | SSRF-safe fetching (scheme/DNS/IP/redirect/size/type/timeout) | TESTED | P0 | `providers/fetch/safe_http.py` | `test_ssrf.py` |
-| SEC-02 | Upload validation (type allow-list, size, magic bytes, path traversal) | TESTED | P0 | `services/visual.py`, `providers/storage/local.py` | — |
-| SEC-03 | Secrets: env-only, never logged/returned | TESTED | P0 | providers + services | `api_key_env_var` pattern |
+| SEC-01 | SSRF-safe fetching (scheme/DNS/IP/redirect/size/type/timeout) | TESTED | P0 | `providers/fetch/safe_http.py` | `test_ssrf.py`; phase 10 routes the image-provider probe through the same validator (`test_phase10_hardening.py`) |
+| SEC-02 | Upload validation (type allow-list, size, magic bytes, path traversal) | TESTED | P0 | `services/visual.py`, `providers/storage/local.py` | Phase 10: SVG + HTML-disguised-as-PNG rejections regression-tested |
+| SEC-03 | Secrets: env-only, never logged/returned | TESTED | P0 | providers + services | `api_key_env_var` pattern; phase 10 adds leak scans over all phase-6..9 read endpoints |
 | SEC-04 | **API input validation/sanitization for new surfaces** | **TESTED** (blog) | P0 | `services/sanitizer.py`, `api/v1/blog.py` | Blog HTML sanitized server-side with an allowlist before storage; tests assert no script/iframe/`on*`/`javascript:` |
 | SEC-05 | **Global rate limiting** | NOT_STARTED | P2 | Phase 7 | SlowAPI-style, in-process |
+| SEC-06 | Prompt-injection boundary (source text is data, never instructions) | TESTED | P0 | `writers/base/writer.py`, `prompts/` | Fixed-file system prompts; injection confined to delimited data sections; `test_phase10_hardening.py` |
+| SEC-07 | WCAG 2.2 AA contrast + a11y basics (labels, live regions, table scope) | TESTED | P1 | `globals.css`, `components/ui.tsx`, phase-6..9 pages | 4.5:1 verified for text tokens in both themes; self-referential light-theme vars fixed |
 | OPS-01 | Docker Compose (3 services + healthchecks) | IMPLEMENTED | P0 | `docker-compose.yml` | — |
-| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `c5f7a9b1d3e2` (Phase 5) |
+| OPS-02 | Migrations tested up/down | TESTED | P0 | `migrations/versions/` | Single head `e0f1a2b3c4d5` (Phase 7 image-provider admin) |
 | OPS-03 | **Backup & recovery doc** | NOT_STARTED | P2 | Phase 7 | pg_dump cron guidance |
 
 ## H. Explicitly skipped (with reasons)
@@ -120,6 +122,16 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 
 ---
 
+## Verification snapshot (2026-11-26, after Phase 10 — refactor complete)
+
+- Backend: `pytest -q` → **521 passed in 223.61s** (isolated `cafetadris_test` DB; +20 phase-10 security tests in `test_phase10_hardening.py`)
+- Lint: `ruff check app/ tests/` → clean
+- Frontend: `npx tsc --noEmit` → clean; `npm run build` → success (routes incl. `/cycles`, `/sources`, `/writer-config`, `/publishing`, `/admin`)
+- Migrations: single head `e0f1a2b3c4d5`; runtime settings carry 19 admin-editable keys (schema generated from `LIMIT_BOUNDS`, unknown keys → 422)
+- Security guarantees: see `docs/SPEC.md` §15.6 — fixed-file system prompts (injection-proof), SSRF-validated fetch paths incl. the image-provider probe, magic-byte upload checks, secret-leak scans over all admin/observability endpoints
+- Accessibility: WCAG-AA text contrast verified programmatically in light + dark themes; `--muted`, badge greens/ambers and the self-referential light-theme alert/border vars fixed
+- `.env.example` documents `SEARCH_MAX_CREDITS_PER_RUN` (per-run paid-search budget; 0 disables paid search) and `SOURCE_CACHE_TTL_DAYS` (source cache validity); no secrets in the repo
+
 ## Verification snapshot (2026-11-24, after Phase 7)
 
 - Backend: `pytest -q` → **403 passed** (isolated `cafetadris_test` DB; 33 Phase 6 + 14 Phase 7 tests)
@@ -130,6 +142,23 @@ Legend for evidence: **BT** = backend pytest files, **FT** = frontend verificati
 - Blog guarantees: only `published` articles are public (draft/scheduled 404); publish requires APPROVED; bodies sanitized server-side; public reads need no token while `/blog/studio` stays authenticated and scoped
 - Telegram guarantees: only APPROVED telegram items are queued; one job per item (`sent` can never re-queue); policy can automate queueing but never bypasses the approval gate; all sends go through the durable outbox with recorded attempts and captured message ids
 - Telemetry guarantees: disabled by default (no SDK, no network); enabled only via `OTEL_ENABLED=true`/OTLP endpoint; spans carry ids/outcomes/token counts — never prompts, bodies, tokens or connection strings; shutdown is reference-counted so an app restart cannot kill another owner's providers
+
+## Phase 10 implementation notes (2026-11-26)
+
+- `tests/test_phase10_hardening.py` (20 tests) is the security regression
+  suite: 4 prompt-injection tests, 9 SSRF probe tests (6 parametrized
+  rejections + DNS-private + public success + no-network guards), 7 upload
+  and secret-leak tests. Paid providers stay mocked; the probe's `httpx.get`
+  is replaced so blocked URLs provably never touch the network.
+- `_probe_models_endpoint` (phase 7's connectivity test) previously only
+  checked the URL scheme — an admin could point a provider at
+  `127.0.0.1:8000` or `169.254.169.254`. It now validates through
+  `SafeWebFetcher.validate_url` like every other fetch path.
+- Light-theme `:root` had self-referential custom properties
+  (`--badge-green-border: var(--badge-green-border)` and the three
+  `--alert-*-text` twins) which resolve to nothing — the declarations using
+  them silently fell back to `currentcolor`/inherited ink. Real light-theme
+  literals are now defined; dark theme was already correct.
 
 ## Phase 6 implementation notes (2026-11-23)
 

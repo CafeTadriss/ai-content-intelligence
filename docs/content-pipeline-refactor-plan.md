@@ -69,11 +69,11 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 |---|---|---|---|---|
 | 1 | Inspect before changing; preserve working functionality | ✅ | this document | 0 |
 | 2 | Detailed phased plan, updated as work proceeds | ✅ | this file | 0 |
-| 3 | Unify cycle / discovery / manual entry into one UX | 🟡 three sidebar entries, three data shapes | `sidebar.tsx`, `input_sources`, `topic_sources` | 1–2 |
-| 4 | Manual + discovery feed the same Source Registry/Cycle | 🟡 both reach discovery, but stored separately | `cycle_sources.py`, `discovery.py` | 2 |
+| 3 | Unify cycle / discovery / manual entry into one UX | ✅ sidebar consolidated to `/cycles` + `/sources` (phase 1) | `sidebar.tsx` | 1 ✅ |
+| 4 | Manual + discovery feed the same Source Registry/Cycle | ✅ registry FKs + find-or-create convergence | `cycle_sources.py`, `discovery.py` | 2 ✅ |
 | 5 | Preserve human checkpoints (topic, selection, review, image, publish) | ✅ | `approvals.py`, `selections.py`, `content.py`, `visual.py`, `publishing.py` | all |
 | 6 | Automate only low-risk orchestration | ✅ two opt-in transitions + audit, parallel generation | `services/automation.py`, `services/workflows.py`, `services/content.py` | 6 ✅ |
-| 7 | Preserve persisted runtime settings exactly | ✅ 16 keys in `runtime_settings` | `runtime_settings.py` | all |
+| 7 | Preserve persisted runtime settings exactly | ✅ 19 keys in `runtime_settings`, schema generated from `LIMIT_BOUNDS` | `runtime_settings.py` | 9 ✅ |
 | 8 | No hard-coded counts; admin-editable | ✅ all 19 runtime keys via `PUT /writer-config/limits` (schema generated from `LIMIT_BOUNDS`, unknown keys 422) | `api/v1/writer_config.py`, `services/runtime_settings.py` | 9 |
 | 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
 | 10 | Never call all providers automatically; record fallback reason | ✅ ordered chain, reason on each result | `providers/search/service.py` | 3 ✅ |
@@ -83,13 +83,13 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 14 | Image workflow A: prompt + manual upload | ✅ + admin provenance UI | `services/visual.py`, `providers/images/` | 7 ✅ |
 | 15 | Image workflow B: in-site AI generation, Super-Admin config | ✅ full provider CRUD + default + test + models in-site | `models/intelligence.py` (`ImageProviderConfig`), `/settings/image-providers/*`, `/admin` | 7 ✅ |
 | 16 | Content types: Telegram post, Blog article, Reels script, YouTube script only | ✅ | `models/enums.py` (`ContentChannel`) | 8 |
-| 17 | Rename "Telegram Publishing" → **Telegram & Blog Publishing Management** | ❌ label is "انتشار تلگرام" | `sidebar.tsx` | 8 |
+| 17 | Rename "Telegram Publishing" → **Telegram & Blog Publishing Management** | ✅ «مدیریت انتشار تلگرام و بلاگ» | `sidebar.tsx`, `publishing/page.tsx` | 8 ✅ |
 | 18 | Do not process screenshots/images as input | ✅ (not implemented) | — | 🔒 |
 | 19 | Do not reintroduce Reddit | ✅ (absent) | — | 🔒 |
-| 20 | Secrets server-side only | ✅ mostly | `config.py`, `SecretStr` | 10 |
-| 21 | SSRF-safe fetching, upload/URL validation, RBAC | ✅ | `providers/fetch/safe_http.py`, `tests/test_ssrf.py` | 10 |
-| 22 | External content is untrusted data, not instructions | 🟡 prompts delimit sources, no explicit guard test | `prompts/` | 10 |
-| 23 | Run existing tests, add new ones, mock paid providers | 🟡 strong backend suite, no frontend tests | `backend/tests/` | all |
+| 20 | Secrets server-side only | ✅ env-var-name pattern; phase-10 leak scan over every phase-6..9 read endpoint | `config.py`, `SecretStr`, `tests/test_phase10_hardening.py` | 10 ✅ |
+| 21 | SSRF-safe fetching, upload/URL validation, RBAC | ✅ incl. the admin image-provider probe (SafeWebFetcher) + SVG/HTML upload rejections | `providers/fetch/safe_http.py`, `services/visual.py`, `tests/test_phase10_hardening.py` | 10 ✅ |
+| 22 | External content is untrusted data, not instructions | ✅ system prompts from fixed files only; injected source text confined to delimited data sections; regression-tested | `writers/base/writer.py`, `prompts/`, `tests/test_phase10_hardening.py` | 10 ✅ |
+| 23 | Run existing tests, add new ones, mock paid providers | ✅ **521** backend tests incl. a security regression suite; frontend verified by typecheck+build each phase (component tests deferred — UI patterns exercised via typed builds and route smoke checks) | `backend/tests/` | all |
 | 24 | Never claim tests pass without running them | ✅ policy | — | all |
 
 ---
@@ -1078,7 +1078,7 @@ overview endpoint.
 | 7 — Image workflow A + B admin | DONE | 2026-11-26 | `image_provider_configs` + `is_default`/`models`/`last_tested_at` (migration `e0f1a2b3c4d5`), admin CRUD + DELETE + set-default + connection test + model list (keys stay env-var names, `key_configured` boolean only), default→active→env resolution order, admin «تصاویر» tab; **492 passed** in 381s; ruff clean; typecheck+build green |
 | 8 — Content types & publishing consolidation | DONE | 2026-11-26 | Channels verified (only 4 in `ContentChannel`), `GET /publishing/overview` (read model over existing tables: Telegram jobs + blog articles + policies + attempt totals, category-scoped), publishing page retitled «مدیریت انتشار تلگرام و بلاگ» with overview strip + blog-articles table; **495 passed** in 213s; ruff clean; typecheck+build green |
 | 9 — Settings completeness & observability | DONE | 2026-11-26 | `RuntimeLimitsUpdate` generated from `LIMIT_BOUNDS` (17→19 keys incl. `search_max_credits_per_run` + `source_cache_ttl_days`), unknown keys 422 + service-level ValueError; search budget & cache TTL consumed at runtime by discovery/research/planner/writer-config; `PipelineTraceService` gained per-stage `tool_executions` (per tool+provider calls/errors/avg-max durations/retries) and cycle-wide `tool_summary`; `/cycles/{id}/monitoring` gained `metrics` (tool error rate, cache hit rate, fallback rate + credits, LLM token cost by model); writer-config page grouped by stage with all keys; monitoring page got health cards + trace table; **501 passed** in 218s; ruff clean; typecheck+build green |
-| 10 — Hardening, docs, full verification | NOT_STARTED | — | — |
+| 10 — Hardening, docs, full verification | DONE | 2026-11-26 | Prompt-injection regression suite (fixed system prompts, injection confined to delimited data sections), SSRF validation of the image-provider probe, SVG/HTML upload rejections, secret-leak scans over all phase-6..9 endpoints, WCAG-AA contrast fixes in both themes; **521 passed** in 224s; ruff clean; typecheck+build green |
 
 ### Baseline record
 
@@ -1405,3 +1405,53 @@ executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   `build_search_provider` with single-arg lambdas were updated for the new
   keyword. Full suite **501 passed in 218.60s**; `ruff check app/ tests/`
   clean; frontend typecheck + build green.
+
+### Phase 10 record (2026-11-26)
+
+* Prompt injection (`tests/test_phase10_hardening.py`): the writer's system
+  prompt is assembled from fixed prompt files only and never interpolates
+  brief content — a poisoned `BriefContext` (injection payload in `summary`)
+  produces a **byte-identical** system prompt. Through the real call path
+  (spy on the LLM client) the payload reaches the model verbatim **exactly
+  once**, confined to the delimited `SUMMARY:` block of the user prompt, with
+  every fixed data-section header intact and ordered after it; multi-line
+  poisoned summaries stay inside their own block; `$`-placeholders inside
+  source values are never re-expanded (`string.Template.safe_substitute`
+  inserts values literally); swapping the injected summary for the clean one
+  reproduces the clean prompt exactly.
+* SSRF: `_probe_models_endpoint` in `services/visual.py` now routes the
+  admin-provided base URL through `SafeWebFetcher.validate_url` (scheme,
+  credentials, allowed ports, private/reserved/link-local literals, DNS
+  resolution) and raises `BusinessRuleError` for loopback, cloud-metadata,
+  private-range, `::1`, credential-bearing and odd-port URLs **without any
+  network call** (asserted by guarding `httpx.get`); a hostname resolving to
+  a private address is rejected via the resolver; a public IP-literal probe
+  still works and returns the model list with the bearer key. The probe never
+  follows redirects (httpx default), so a validated host cannot be redirected
+  into the internal network.
+* Uploads: SVG (honest `image/svg+xml` and disguised as `image/png`) and
+  HTML/other non-image bytes disguised as PNG are rejected 422 by the
+  content-type allowlist + magic-byte checks; a real 1×1 PNG still uploads —
+  proving the rules are not a blanket ban.
+* Secret leaks: every image-provider admin endpoint (list, PUT, test, models,
+  DELETE) is scanned for the key value — only the env-var *name* and the
+  `key_configured` boolean ever appear; a failed connection test names the
+  HTTP status, never the value. A cross-endpoint scan covers the other
+  phase-6..9 read surfaces (automation-policies, writer-config limits, cycle
+  trace, cycle monitoring) for both a provider secret and a search secret.
+* Frontend accessibility pass: WCAG-AA contrast in **both themes** — light
+  `--muted` darkened to `#5f6e67` (4.87:1 on paper, 5.37:1 on surface), new
+  `--green-text`/`--amber-text` tokens (#146346/#8f5c10) used by badges,
+  `.tone-*` utilities, approval counters and check chips (5.0–6.4:1), and the
+  self-referential `--badge-green/amber/red-border` + `--alert-success/
+  warning/error-text` variables in `:root` (which resolved to nothing and
+  silently fell back to currentcolor/ink in light mode) replaced with real
+  light-theme literals. `scope="col"` added to the phase-7/9 tables
+  (image providers, monitoring tool timeline, trace tool summary). Forms
+  already use implicit `<label>` wrapping, `role="status"`/`role="alert"`
+  live regions and `role="progressbar"` with value attributes.
+* Docs: `docs/SPEC.md` §15.6 records the hardening guarantees;
+  `docs/PROJECT_STATUS.md` §G gained SEC-06/SEC-07 and a phase-10 snapshot.
+* Verification: full suite **521 passed in 223.61s** (+20 security tests);
+  `ruff check app/ tests/` clean; `npx tsc --noEmit` + `npm run build` green;
+  live stack re-verified after a full Docker rebuild (see snapshot below).

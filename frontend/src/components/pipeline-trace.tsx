@@ -119,13 +119,13 @@ function TraceRow({ entry, index }: { entry: TraceEntry; index: number }) {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>ابزار</th>
-                    <th>ارائه‌دهنده</th>
-                    <th>فراخوانی</th>
-                    <th>خطا</th>
-                    <th>میانگین</th>
-                    <th>حداکثر</th>
-                    <th>تلاش مجدد</th>
+                    <th scope="col">ابزار</th>
+                    <th scope="col">ارائه‌دهنده</th>
+                    <th scope="col">فراخوانی</th>
+                    <th scope="col">خطا</th>
+                    <th scope="col">میانگین</th>
+                    <th scope="col">حداکثر</th>
+                    <th scope="col">تلاش مجدد</th>
                   </tr>
                 </thead>
                 <tbody>

@@ -1553,6 +1553,33 @@ Record, when available:
 
 Never expose provider secrets.
 
+## 15.6. Hardening Guarantees (Phase 10)
+
+The content pipeline treats all external and editor-supplied text as **data, never instructions**:
+
+- Writer system prompts are assembled from fixed prompt files only; research
+  briefs, fetched web text and editor fields are never interpolated into them.
+  A regression suite proves a poisoned brief produces a byte-identical system
+  prompt.
+- Source text travels to the LLM only inside delimited data sections of the
+  user prompt (`SUMMARY:`, `KEY FACTS:`, `SOURCES:`, …). Prompt templates use
+  `string.Template.safe_substitute`, so `$`-placeholders inside source values
+  are inserted literally and can never re-expand template variables.
+- Every outbound fetch path — including the admin-configured image-provider
+  connectivity probe — passes through the SSRF validator (scheme, credentials,
+  ports, private/reserved/link-local addresses, DNS resolution). A blocked
+  URL never triggers a network call, and probes never follow redirects.
+- Asset uploads are accepted only for allow-listed image content types whose
+  bytes match the declared format's magic prefix; SVG and HTML cannot enter
+  the asset library, honestly declared or disguised as PNG.
+- Provider secrets live only in named environment variables. API responses
+  carry the variable name and a `key_configured` boolean — never a value;
+  regression scans cover every admin and observability endpoint.
+- The interface meets WCAG 2.2 AA contrast in light and dark themes; status
+  changes use live regions (`role="status"`, `role="alert"`), progress uses
+  `role="progressbar"` with value attributes, and data tables declare column
+  header scope.
+
 ---
 
 # 16. Testing Requirements

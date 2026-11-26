@@ -582,8 +582,6 @@ class VisualService:
 
     def _probe_models_endpoint(self, config: ImageProviderConfig) -> list[str]:
         """Authenticated ``GET {base_url}/models`` with a short timeout."""
-        from urllib.parse import urlsplit
-
         api_key = resolve_api_key(config, self.settings)
         if not api_key:
             raise BusinessRuleError(
@@ -593,9 +591,20 @@ class VisualService:
         base = (config.base_url or "").rstrip("/")
         if not base or base == "unused":
             raise BusinessRuleError("A base URL is required to reach this provider.")
-        parts = urlsplit(base)
-        if parts.scheme not in {"http", "https"}:
-            raise BusinessRuleError("The provider base URL must use http or https.")
+
+        # Phase 10: the admin-provided base URL goes through the same SSRF
+        # validation as every other fetch path — scheme, credentials, allowed
+        # ports, private/reserved addresses and DNS resolution. The probe
+        # never follows redirects (httpx default), so a validated host cannot
+        # be redirected into the internal network.
+        from app.providers.fetch.safe_http import FetchError, SafeWebFetcher
+
+        fetcher = SafeWebFetcher(settings=self.settings, timeout_seconds=8.0)
+        try:
+            fetcher.validate_url(f"{base}/models")
+        except FetchError as exc:
+            raise BusinessRuleError(f"The provider base URL is not allowed: {exc}") from exc
+
         response = httpx.get(
             f"{base}/models",
             headers={"Authorization": f"Bearer {api_key}"},

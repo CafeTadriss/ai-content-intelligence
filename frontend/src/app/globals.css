@@ -34,7 +34,8 @@
   color-scheme: light;
   --ink: #1c2a26;
   --ink-soft: #3d4d47;
-  --muted: #6b7a73;
+  /* Muted meets 4.5:1 on both paper (#f6f4ec) and surface (#ffffff). */
+  --muted: #5f6e67;
   --line: #e2e0d6;
   --line-strong: #cfccbe;
   --paper: #f6f4ec;
@@ -47,6 +48,9 @@
 
   --green: #1f8a5f;
   --green-soft: #e5f5ec;
+  /* Small-text variants that meet 4.5:1 on the matching soft background. */
+  --green-text: #146346;
+  --amber-text: #8f5c10;
   --amber: #b7771a;
   --amber-soft: #fdf1dc;
   --red: #b23a34;
@@ -65,16 +69,16 @@
   --table-row-hover: #fbfaf4;
   --badge-neutral-bg: #efede5;
   --badge-neutral-border: #e2dfd4;
-  --badge-green-border: var(--badge-green-border);
-  --badge-amber-border: var(--badge-amber-border);
-  --badge-red-border: var(--badge-red-border);
+  --badge-green-border: #b9dcc9;
+  --badge-amber-border: #eed9ad;
+  --badge-red-border: #f2c7c3;
   --badge-sky-border: #c9e0ee;
   --badge-rose-border: #f0ccd8;
   --badge-violet-border: #d9d1ef;
   --alert-info-text: #1f4f6b;
-  --alert-success-text: var(--alert-success-text);
-  --alert-warning-text: var(--alert-warning-text);
-  --alert-error-text: var(--alert-error-text);
+  --alert-success-text: #146346;
+  --alert-warning-text: #8f5c10;
+  --alert-error-text: #b23a34;
   --code-bg: #172620;
   --code-text: #d8f0e4;
   --focus-ring: rgba(15, 107, 82, 0.16);
@@ -115,6 +119,9 @@
   --rose-soft: #361c27;
   --violet: #b0a1e6;
   --violet-soft: #241f3a;
+
+  --green-text: #57cc93;
+  --amber-text: #e4ae55;
 
   --progress-track: #243530;
   --input-disabled: #1b2a24;
@@ -618,8 +625,8 @@ pre,
 }
 
 .badge.tone-neutral { background: var(--badge-neutral-bg); color: var(--ink-soft); border-color: var(--badge-neutral-border); }
-.badge.tone-green { background: var(--green-soft); color: var(--green); border-color: var(--badge-green-border); }
-.badge.tone-amber { background: var(--amber-soft); color: var(--amber); border-color: var(--badge-amber-border); }
+.badge.tone-green { background: var(--green-soft); color: var(--green-text); border-color: var(--badge-green-border); }
+.badge.tone-amber { background: var(--amber-soft); color: var(--amber-text); border-color: var(--badge-amber-border); }
 .badge.tone-red { background: var(--red-soft); color: var(--red); border-color: var(--badge-red-border); }
 .badge.tone-sky { background: var(--sky-soft); color: var(--sky); border-color: var(--badge-sky-border); }
 .badge.tone-rose { background: var(--rose-soft); color: var(--rose); border-color: var(--badge-rose-border); }
@@ -1002,9 +1009,9 @@ input[type="checkbox"] {
 .clamp-1 { -webkit-line-clamp: 1; }
 .clamp-2 { -webkit-line-clamp: 2; }
 
-.tone-green { color: var(--green); }
+.tone-green { color: var(--green-text); }
 .tone-red { color: var(--red); }
-.tone-amber { color: var(--amber); }
+.tone-amber { color: var(--amber-text); }
 .tone-sky { color: var(--sky); }
 .tone-violet { color: var(--violet); }
 .tone-rose { color: var(--rose); }
@@ -1271,7 +1278,7 @@ button.cycle-tab {
 }
 
 .approval-count.is-done strong {
-  color: var(--green);
+  color: var(--green-text);
 }
 
 .approval-actions {
@@ -1813,7 +1820,7 @@ button.cycle-tab {
 
 .check-chip.is-ok {
   background: var(--green-soft);
-  color: var(--green);
+  color: var(--green-text);
   border-color: var(--badge-green-border);
 }
 

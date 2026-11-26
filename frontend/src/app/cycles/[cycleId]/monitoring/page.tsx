@@ -289,13 +289,13 @@ function ToolTimeline({ tools }: { tools: ToolLogSummary }) {  const recent = to
           <table className="data-table">
             <thead>
               <tr>
-                <th>زمان</th>
-                <th>ابزار</th>
-                <th>ارائه‌دهنده</th>
-                <th>عامل</th>
-                <th>ورودی</th>
-                <th>مدت</th>
-                <th>وضعیت</th>
+                <th scope="col">زمان</th>
+                <th scope="col">ابزار</th>
+                <th scope="col">ارائه‌دهنده</th>
+                <th scope="col">عامل</th>
+                <th scope="col">ورودی</th>
+                <th scope="col">مدت</th>
+                <th scope="col">وضعیت</th>
               </tr>
             </thead>
             <tbody>
