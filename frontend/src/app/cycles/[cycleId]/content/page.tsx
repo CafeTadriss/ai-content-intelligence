@@ -8,7 +8,7 @@ import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHea
 import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiDownload, apiGet, apiPost, errorMessage } from "@/lib/api";
 import { CHANNEL_LABELS, CHANNEL_ORDER, faNumber, labelOf, STATUS_LABELS, statusTone, truncate } from "@/lib/format";
-import type { ContentItem, ContentPackage, ContentProgress, Page, WorkflowStartResponse } from "@/lib/types";
+import type { ContentItem, ContentPackage, ContentProgress, Page, RuntimeLimits, WorkflowStartResponse } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 export default function ContentPackagesPage() {
@@ -39,6 +39,12 @@ export default function ContentPackagesPage() {
         limit: 500,
       }),
   );
+  // Phase 6: the runtime ``content_processes`` setting sizes the parallel
+  // generation pool; surface it so editors can see why a run is fast or slow.
+  const limits = useResource<RuntimeLimits>("writer-config:limits:content-page", () =>
+    apiGet<RuntimeLimits>("/writer-config/limits"),
+  );
+  const contentProcesses = limits.data?.values.content_processes;
 
   const workflowStatus = progress.data?.workflow?.status;
   useEffect(() => {
@@ -107,6 +113,13 @@ export default function ContentPackagesPage() {
         }
         actions={
           <div className="header-actions">
+            {contentProcesses != null ? (
+              <Badge tone={contentProcesses > 1 ? "green" : "neutral"}>
+                {contentProcesses > 1
+                  ? `تولید موازی · ${faNumber(contentProcesses)} پردازش`
+                  : "تولید ترتیبی"}
+              </Badge>
+            ) : null}
             <button type="button" className="button" onClick={startGeneration} disabled={busy}>
               تولید / تکمیل خروجی‌ها
             </button>

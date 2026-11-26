@@ -241,6 +241,11 @@ def _reset_database() -> None:
 def _truncate_database() -> None:
     tables = ", ".join(f'"{table.name}"' for table in reversed(Base.metadata.sorted_tables))
     with engine.begin() as connection:
+        # A leaked idle-in-transaction connection from a previous test (for
+        # example an unclosed session in a test helper) would otherwise block
+        # this TRUNCATE forever; fail fast with the lock holder still alive so
+        # the offending test is the one that errors.
+        connection.execute(text("SET lock_timeout = '10s'"))
         connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
 
 

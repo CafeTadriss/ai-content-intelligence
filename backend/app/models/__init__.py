@@ -1,5 +1,6 @@
 """Model package: importing this module registers all tables on Base.metadata."""
 
+from app.models.automation import AutomationPolicy
 from app.models.blog import BlogArticle
 from app.models.catalog import Category, Course, Keyword
 from app.models.content import ContentItem, ContentPackage, PromptTemplate, QualityCheck
@@ -33,6 +34,7 @@ from app.models.workflow import LLMUsage, WorkflowRun
 
 __all__ = [
     "AuditEvent",
+    "AutomationPolicy",
     "BlogArticle",
     "Category",
     "CategoryDiscoverySetting",

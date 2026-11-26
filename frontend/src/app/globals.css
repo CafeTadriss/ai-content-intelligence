@@ -1933,6 +1933,23 @@ button.cycle-tab {
   cursor: pointer;
 }
 
+/* Phase 6: automation policy switches — title, description and meta lines
+   stack inside the row while the checkbox and status badge stay aligned. */
+.automation-policy-row {
+  align-items: flex-start;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  border-radius: 0.6rem;
+}
+
+.automation-policy-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+}
+
+
 fieldset.source-set {
   margin: 0;
   padding: 0.5rem 0.75rem 0.65rem;

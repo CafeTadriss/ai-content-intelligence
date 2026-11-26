@@ -5,18 +5,20 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.orm import Session
 
 from app.api.deps import CategoryScope, assert_topic_ids_allowed, get_category_scope, get_db
-from app.models.enums import SelectionType
+from app.models.enums import SelectionType, WorkflowType
 from app.schemas.selections import (
     SelectionRead,
     SelectionSubmitRequest,
     SelectionUpdateRequest,
     SelectionValidationRead,
 )
+from app.services.dispatch import dispatch_workflow
 from app.services.selections import SelectionService
+from app.services.workflows import WorkflowService
 
 router = APIRouter(tags=["selections"])
 
@@ -75,8 +77,16 @@ def submit_selection(
     cycle_id: uuid.UUID,
     selection_type: SelectionType,
     payload: SelectionSubmitRequest,
+    background_tasks: BackgroundTasks,
     service: ServiceDep,
     scope: ScopeDep,
 ) -> SelectionRead:
     assert_topic_ids_allowed(scope, service.db, payload.topic_ids)
-    return service.submit(cycle_id, selection_type.value, payload.topic_ids)
+    result = service.submit(cycle_id, selection_type.value, payload.topic_ids)
+    # Phase 6: when the admin enabled the policy, submitting the last pending
+    # selection auto-starts content generation. Gated by an explicit opt-in,
+    # never by default; review of the generated items stays human.
+    auto = WorkflowService(service.db).auto_advance_after_selections(cycle_id)
+    if auto is not None:
+        dispatch_workflow(background_tasks, auto.id, WorkflowType.CONTENT_GENERATION.value)
+    return result

@@ -12,6 +12,7 @@ import hashlib
 import logging
 import uuid
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -37,7 +38,8 @@ from app.repositories.discovery import TopicRepository, WorkflowRunRepository
 from app.repositories.editorial import ContentSelectionRepository
 from app.repositories.intelligence import ContentPlanRepository
 from app.repositories.research import ResearchRepository
-from app.services.cancellation import WorkflowCancelled, ensure_not_cancelled
+from app.services.cancellation import CANCEL_MESSAGE, WorkflowCancelled, ensure_not_cancelled
+from app.services.runtime_settings import RuntimeSettingsService
 from app.writers import build_writer
 from app.writers.base.context import BriefContext, WriterContext, WriterResult
 
@@ -87,6 +89,23 @@ class ContentTask:
     topic: Topic
     channel: ContentChannel
     brief: ResearchBrief
+
+
+@dataclass
+class ParallelUnit:
+    """A prepared, session-independent description of one generation task.
+
+    The parallel path reloads everything by id inside its own per-thread
+    session, so ORM objects from the planning session are never shared across
+    threads.
+    """
+
+    topic_id: uuid.UUID
+    topic_title: str
+    category_slug: str
+    channel: str
+    brief_id: uuid.UUID
+    item_id: uuid.UUID
 
 
 @dataclass
@@ -295,21 +314,24 @@ class ContentGenerationService:
         result = ContentCycleResult(cycle_id=cycle_id, status=WorkflowStatus.RUNNING.value)
         total = len(tasks)
 
-        for index, task in enumerate(tasks):
+        # Phase A (planning session): resolve packages/items and record skips.
+        # Cheap DB bookkeeping — always sequential, on this session.
+        units: list[ParallelUnit] = []
+        for task in tasks:
             ensure_not_cancelled(self.db, workflow.id)
             try:
-                item_result = self.generate_task(cycle_id, task, workflow=workflow, force=force)
+                prepared = self._prepare_task(cycle_id, task, workflow=workflow, force=force)
             except WorkflowCancelled:
                 raise
             except Exception as exc:
                 logger.exception(
-                    "content_generation_task_failed",
+                    "content_generation_prepare_failed",
                     extra={
                         "topic_id": str(task.topic.id),
                         "extra_fields": {"channel": task.channel.value, "error": str(exc)},
                     },
                 )
-                item_result = GenerationItemResult(
+                prepared = GenerationItemResult(
                     topic_id=task.topic.id,
                     topic_title=task.topic.title,
                     channel=task.channel.value,
@@ -317,11 +339,29 @@ class ContentGenerationService:
                     status="failed",
                     error=str(exc)[:2000],
                 )
-            result.results.append(item_result)
-            workflow.progress = min(95, int(95 * (index + 1) / max(1, total)))
-            workflow.extra_metadata = result.counts
-            refresh_package_statuses(self.db, cycle_id)
+            if isinstance(prepared, GenerationItemResult):
+                result.results.append(prepared)
+            else:
+                units.append(prepared)
             self.db.commit()
+
+        # Phase B (generation): bounded parallelism sized by the runtime
+        # ``content_processes`` setting. With 1 worker (or a single task) the
+        # sequential path from before this phase runs unchanged.
+        generated_results = self._run_generation_units(units, workflow)
+        for item_result in generated_results:
+            if item_result.status == "cancelled":
+                # A cancelled unit means cancellation was requested after the
+                # planning phase; finalize as cancelled like the sequential
+                # path does.
+                raise WorkflowCancelled(CANCEL_MESSAGE)
+            result.results.append(item_result)
+
+        index = len(result.results) - 1
+        workflow.progress = min(95, int(95 * (index + 1) / max(1, total)))
+        workflow.extra_metadata = result.counts
+        refresh_package_statuses(self.db, cycle_id)
+        self.db.commit()
 
         generated = result.counts["generated"]
         skipped = result.counts["skipped"]
@@ -341,17 +381,227 @@ class ContentGenerationService:
         self.db.commit()
         return result
 
-    def generate_task(
+    def _parallel_workers(self, unit_count: int) -> int:
+        """Worker count from the runtime ``content_processes`` setting."""
+        try:
+            configured = RuntimeSettingsService(self.db).get("content_processes")
+        except Exception:
+            configured = 1
+        workers = max(1, min(int(configured), unit_count)) if unit_count else 0
+        return workers
+
+    def _run_generation_units(self, units: list[ParallelUnit], workflow: WorkflowRun) -> list[GenerationItemResult]:
+        """Generate every prepared unit, in order, with bounded parallelism."""
+        if not units:
+            return []
+        workers = self._parallel_workers(len(units))
+        if workers <= 1 or len(units) == 1:
+            results: list[GenerationItemResult] = []
+            for index, unit in enumerate(units):
+                ensure_not_cancelled(self.db, workflow.id)
+                item_result = self._generate_unit_sequential(unit, workflow)
+                results.append(item_result)
+                workflow.progress = min(95, int(95 * (index + 1) / len(units)))
+                self.db.commit()
+            return results
+
+        return self._generate_parallel(units, workflow, workers=workers)
+
+    def _generate_unit_sequential(self, unit: ParallelUnit, workflow: WorkflowRun) -> GenerationItemResult:
+        """Generate one prepared unit on the planning session (workers = 1)."""
+        topic = self.db.get(Topic, unit.topic_id)
+        brief = self.db.get(ResearchBrief, unit.brief_id)
+        item = self.db.get(ContentItem, unit.item_id)
+        if topic is None or brief is None or item is None:
+            return GenerationItemResult(
+                topic_id=unit.topic_id,
+                topic_title=unit.topic_title,
+                channel=unit.channel,
+                category_slug=unit.category_slug,
+                status="failed",
+                item_id=unit.item_id,
+                error="Task rows disappeared during generation",
+            )
+        try:
+            return self._run_generation(unit=unit, item=item, topic=topic, brief=brief, workflow=workflow)
+        except WorkflowCancelled:
+            raise
+        except Exception as exc:
+            logger.exception(
+                "content_generation_task_failed",
+                extra={
+                    "topic_id": str(unit.topic_id),
+                    "extra_fields": {"channel": unit.channel, "error": str(exc)},
+                },
+            )
+            return GenerationItemResult(
+                topic_id=unit.topic_id,
+                topic_title=unit.topic_title,
+                channel=unit.channel,
+                category_slug=unit.category_slug,
+                status="failed",
+                item_id=unit.item_id,
+                error=str(exc)[:2000],
+            )
+
+    def _generate_parallel(
+        self,
+        units: list[ParallelUnit],
+        workflow: WorkflowRun,
+        *,
+        workers: int,
+    ) -> list[GenerationItemResult]:
+        """Run units on a bounded thread pool, one session per task.
+
+        Every worker opens its own short-lived session and reloads its rows by
+        id, so ORM sessions are never shared across threads. Results are
+        collected in submission order to keep deterministic output; progress is
+        bumped as futures complete. Per-item failures are isolated: one broken
+        writer never aborts the remaining units.
+        """
+
+        results: dict[int, GenerationItemResult] = {}
+        done_count = 0
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="content-gen") as pool:
+            futures = {
+                pool.submit(self._generate_unit_in_thread, unit, workflow.id): index
+                for index, unit in enumerate(units)
+            }
+            for future in as_completed(futures):
+                index = futures[future]
+                results[index] = future.result()
+                done_count += 1
+                workflow.progress = min(95, int(95 * done_count / len(units)))
+                self.db.commit()
+        return [results[index] for index in range(len(units))]
+
+    def _generate_unit_in_thread(self, unit: ParallelUnit, workflow_id: uuid.UUID) -> GenerationItemResult:
+        """Worker body: own session, fresh rows, isolated failure handling."""
+        from app.db.session import SessionLocal
+
+        try:
+            with SessionLocal() as task_db:
+                ensure_not_cancelled(task_db, workflow_id)
+                topic = task_db.get(Topic, unit.topic_id)
+                brief = task_db.get(ResearchBrief, unit.brief_id)
+                item = task_db.get(ContentItem, unit.item_id)
+                if topic is None or brief is None or item is None:
+                    return GenerationItemResult(
+                        topic_id=unit.topic_id,
+                        topic_title=unit.topic_title,
+                        channel=unit.channel,
+                        category_slug=unit.category_slug,
+                        status="failed",
+                        item_id=unit.item_id,
+                        error="Task rows disappeared during generation",
+                    )
+                task_service = ContentGenerationService(
+                    task_db,
+                    llm_provider=self.llm_provider,
+                    settings=self.settings,
+                )
+                workflow = task_db.get(WorkflowRun, workflow_id)
+                if workflow is None:
+                    return GenerationItemResult(
+                        topic_id=unit.topic_id,
+                        topic_title=unit.topic_title,
+                        channel=unit.channel,
+                        category_slug=unit.category_slug,
+                        status="failed",
+                        item_id=unit.item_id,
+                        error="Workflow disappeared during generation",
+                    )
+                return task_service._run_generation(unit=unit, item=item, topic=topic, brief=brief, workflow=workflow)
+        except WorkflowCancelled:
+            return GenerationItemResult(
+                topic_id=unit.topic_id,
+                topic_title=unit.topic_title,
+                channel=unit.channel,
+                category_slug=unit.category_slug,
+                status="cancelled",
+                item_id=unit.item_id,
+            )
+        except Exception as exc:
+            logger.exception(
+                "content_generation_task_failed",
+                extra={
+                    "topic_id": str(unit.topic_id),
+                    "extra_fields": {"channel": unit.channel, "error": str(exc)},
+                },
+            )
+            return GenerationItemResult(
+                topic_id=unit.topic_id,
+                topic_title=unit.topic_title,
+                channel=unit.channel,
+                category_slug=unit.category_slug,
+                status="failed",
+                item_id=unit.item_id,
+                error=str(exc)[:2000],
+            )
+
+    def _run_generation(
+        self,
+        *,
+        unit: ParallelUnit,
+        item: ContentItem,
+        topic: Topic,
+        brief: ResearchBrief,
+        workflow: WorkflowRun,
+    ) -> GenerationItemResult:
+        """Writer call plus persistence for one prepared unit (caller's session)."""
+        category = topic.category
+        category_slug = category.slug if category else unit.category_slug
+        content_profile = category.content_profile if category else None
+        writer = build_writer(
+            channel=ContentChannel(unit.channel),
+            category_slug=category_slug,
+            content_profile=content_profile,
+            llm_provider=self.llm_provider,
+            settings=self.settings,
+        )
+        context = WriterContext(
+            topic_id=topic.id,
+            topic_title=topic.title,
+            category_slug=category_slug,
+            category_name=category.name if category else category_slug,
+            brief=self._brief_context(topic, brief),
+        )
+        try:
+            generated = writer.generate(context)
+            self._persist_generated(item, generated, workflow)
+            return GenerationItemResult(
+                topic_id=topic.id,
+                topic_title=topic.title,
+                channel=unit.channel,
+                category_slug=category_slug,
+                status="generated",
+                item_id=item.id,
+                prompt_version=generated.prompt_version,
+            )
+        except Exception as exc:
+            self._persist_failure(item, exc)
+            return GenerationItemResult(
+                topic_id=topic.id,
+                topic_title=topic.title,
+                channel=unit.channel,
+                category_slug=category_slug,
+                status="failed",
+                item_id=item.id,
+                prompt_version=item.prompt_version,
+                error=str(exc),
+            )
+
+    def _prepare_task(
         self,
         cycle_id: uuid.UUID,
         task: ContentTask,
         *,
         workflow: WorkflowRun,
         force: bool = False,
-    ) -> GenerationItemResult:
+    ) -> ParallelUnit | GenerationItemResult:
+        """Create/refresh package + item rows and record skips (no LLM call)."""
         category = task.topic.category
         category_slug = category.slug if category else ""
-        category_name = category.name if category else category_slug
         content_profile = category.content_profile if category else None
         prompt_name = self._prompt_name(task.channel, category_slug, content_profile)
 
@@ -419,43 +669,52 @@ class ContentGenerationService:
         item.error_message = None
         self.db.commit()
 
-        writer = build_writer(
-            channel=task.channel,
-            category_slug=category_slug,
-            content_profile=content_profile,
-            llm_provider=self.llm_provider,
-            settings=self.settings,
-        )
-        context = WriterContext(
+        return ParallelUnit(
             topic_id=task.topic.id,
             topic_title=task.topic.title,
             category_slug=category_slug,
-            category_name=category_name,
-            brief=self._brief_context(task.topic, task.brief),
+            channel=task.channel.value,
+            brief_id=task.brief.id,
+            item_id=item.id,
         )
 
+    def generate_task(
+        self,
+        cycle_id: uuid.UUID,
+        task: ContentTask,
+        *,
+        workflow: WorkflowRun,
+        force: bool = False,
+    ) -> GenerationItemResult:
+        """Sequential single-task path kept for direct callers and tests."""
+        category = task.topic.category
+        category_slug = category.slug if category else ""
+        prepared = self._prepare_task(cycle_id, task, workflow=workflow, force=force)
+        if isinstance(prepared, GenerationItemResult):
+            return prepared
+        item = self.db.get(ContentItem, prepared.item_id)
+        if item is None:  # pragma: no cover - prepare just created/loaded it
+            raise BusinessRuleError("Content item disappeared right after preparation")
         try:
-            generated = writer.generate(context)
-            self._persist_generated(item, generated, workflow)
-            return GenerationItemResult(
-                topic_id=task.topic.id,
-                topic_title=task.topic.title,
-                channel=task.channel.value,
-                category_slug=category_slug,
-                status="generated",
-                item_id=item.id,
-                prompt_version=generated.prompt_version,
+            return self._run_generation(
+                unit=prepared,
+                item=item,
+                topic=task.topic,
+                brief=task.brief,
+                workflow=workflow,
             )
+        except WorkflowCancelled:
+            raise
         except Exception as exc:
-            self._persist_failure(item, exc)
+            self._persist_failure(self.db.get(ContentItem, prepared.item_id), exc)
             return GenerationItemResult(
                 topic_id=task.topic.id,
                 topic_title=task.topic.title,
                 channel=task.channel.value,
                 category_slug=category_slug,
                 status="failed",
-                item_id=item.id,
-                prompt_version=item.prompt_version,
+                item_id=prepared.item_id,
+                prompt_version=None,
                 error=str(exc),
             )
 

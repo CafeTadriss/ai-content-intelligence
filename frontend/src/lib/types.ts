@@ -456,6 +456,21 @@ export interface RuntimeLimits {
   bounds: Record<string, number[]>;
 }
 
+export interface AutomationPolicyRead {
+  transition: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface AutomationPolicies {
+  policies: AutomationPolicyRead[];
+  human_gates_note: string;
+}
+
+
 export interface CycleSourceList {
   items: InputContract[];
   total: number;

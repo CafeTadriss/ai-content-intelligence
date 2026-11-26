@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { AutomationPolicyPanel } from "@/components/automation-policy-panel";
 import { useToast } from "@/components/toast";
 import { ToolExecutionsPanel, ToolRegistryPanel } from "@/components/tool-registry-panel";
 import {
@@ -35,6 +36,7 @@ const PAGE_SIZE = 20;
 
 const TABS = [
   { key: "overview", label: "نمای کلی" },
+  { key: "automation", label: "خودکارسازی" },
   { key: "audit", label: "رویدادهای حسابرسی" },
   { key: "llm", label: "مصرف مدل‌ها" },
   { key: "tools", label: "ابزارها" },
@@ -99,12 +101,17 @@ function AdminWorkspace() {
       </div>
 
       {tab === "overview" ? <OverviewTab /> : null}
+      {tab === "automation" ? <AutomationTab /> : null}
       {tab === "audit" ? <AuditTab /> : null}
       {tab === "llm" ? <LLMTab /> : null}
       {tab === "tools" ? <ToolsTab /> : null}
       {tab === "users" ? <UsersTab /> : null}
     </>
   );
+}
+
+function AutomationTab() {
+  return <AutomationPolicyPanel />;
 }
 
 function ToolsTab() {

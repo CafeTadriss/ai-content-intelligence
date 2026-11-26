@@ -191,6 +191,76 @@ class WorkflowService:
             return None
         return self.enqueue_research(cycle_id)
 
+    def auto_advance_after_selections(self, cycle_id: uuid.UUID) -> WorkflowRun | None:
+        """Start content generation once selections are submitted (Phase 6).
+
+        Only fires when the admin enabled the ``selections_to_generation``
+        policy; submitting selections remains a human gate, this merely removes
+        the extra manual start click. The transition waits for the editorial
+        state to be *complete*: every selection type whose configured target is
+        non-zero must have submitted rows, otherwise an early submit would
+        start a partial plan whose missing channels can never be added (the
+        automation never restarts a finished run). Existing or finished
+        generation is never restarted, mirroring
+        :meth:`auto_advance_after_approval`.
+        """
+        from app.models.automation import SELECTIONS_TO_GENERATION
+        from app.services.automation import AutomationPolicyService
+
+        policies = AutomationPolicyService(self.db)
+        if not policies.is_enabled(SELECTIONS_TO_GENERATION):
+            return None
+        if not self._selections_ready(cycle_id):
+            return None
+        latest = self.workflows.latest_for(
+            workflow_type=WorkflowType.CONTENT_GENERATION.value,
+            cycle_id=cycle_id,
+        )
+        if latest is not None and latest.status in (
+            WorkflowStatus.PENDING.value,
+            WorkflowStatus.RUNNING.value,
+            WorkflowStatus.COMPLETED.value,
+            WorkflowStatus.PARTIAL.value,
+        ):
+            return None
+        try:
+            workflow = self.enqueue_content_generation(cycle_id)
+        except (BusinessRuleError, ConflictError):
+            # The plan drifted between the readiness check and the enqueue, or
+            # a concurrent run exists: the auto-transition simply is not ready.
+            self.db.rollback()
+            return None
+        policies.record_transition(
+            SELECTIONS_TO_GENERATION,
+            cycle_id=cycle_id,
+            to_workflow_id=workflow.id,
+        )
+        self.db.commit()
+        return workflow
+
+    def _selections_ready(self, cycle_id: uuid.UUID) -> bool:
+        """True when no further selection work is pending for this cycle.
+
+        A type with a configured target must have submitted rows; a type with
+        rows must have them all submitted. Deliberately empty selections under
+        a non-zero target keep the manual start (the automation never guesses
+        that an editor is "done" against the configured targets).
+        """
+        from app.models.enums import SelectionType
+        from app.repositories.editorial import ContentSelectionRepository
+
+        selections = ContentSelectionRepository(self.db)
+        for selection_type in (SelectionType.REELS.value, SelectionType.LONG_FORM.value):
+            try:
+                targets = RuntimeSettingsService(self.db).selection_targets(selection_type)
+            except Exception:
+                targets = {}
+            rows = selections.list_for_cycle(cycle_id, selection_type)
+            has_target = sum(int(value) for value in targets.values()) > 0
+            if (has_target or rows) and not (rows and all(row.is_submitted for row in rows)):
+                return False
+        return True
+
     def enqueue_content_generation(self, cycle_id: uuid.UUID, *, force: bool = False) -> WorkflowRun:
         cycle = self.cycles.get(cycle_id)
         if cycle is None:
@@ -427,6 +497,53 @@ def execute_research_workflow(workflow_id: uuid.UUID) -> None:
             logger.exception("research_workflow_failed", extra={"workflow_id": str(workflow_id)})
 
 
+def _auto_quality_after_generation(db: Session, workflow: WorkflowRun, result: Any) -> None:
+    """Phase 6: enqueue (and run) the quality check after generation finishes.
+
+    Only fires when the admin enabled the ``generation_to_quality`` policy and
+    the generation actually produced something (completed or partial). A
+    failed or cancelled generation never auto-advances. Auditing and the
+    transition itself are best-effort: an automation failure must never turn a
+    finished generation into a failed workflow.
+    """
+    from app.models.automation import GENERATION_TO_QUALITY
+    from app.services.automation import AutomationPolicyService
+
+    if result.status not in (WorkflowStatus.COMPLETED.value, WorkflowStatus.PARTIAL.value):
+        return
+    if workflow.discovery_cycle_id is None:
+        return
+    try:
+        policies = AutomationPolicyService(db)
+        if not policies.is_enabled(GENERATION_TO_QUALITY):
+            return
+        service = WorkflowService(db)
+        quality = service.enqueue_quality_check(workflow.discovery_cycle_id)
+        policies.record_transition(
+            GENERATION_TO_QUALITY,
+            cycle_id=workflow.discovery_cycle_id,
+            from_workflow_id=workflow.id,
+            to_workflow_id=quality.id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "automation_generation_to_quality_failed",
+            extra={"workflow_id": str(workflow.id)},
+        )
+        return
+
+    if get_settings().workflow_execution_mode == "worker":
+        # The pending quality row is the durable queue entry; the worker
+        # claims it independently of this executor.
+        return
+    # Background mode has no request-scoped BackgroundTasks here, so the
+    # quality executor is chained inline: it opens its own session and
+    # persists its own status as it runs.
+    execute_quality_check_workflow(quality.id)
+
+
 @_workflow_telemetry(WorkflowType.CONTENT_GENERATION.value)
 def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
     """Background entry point for the four channel writers."""
@@ -463,7 +580,7 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
                 llm_provider=build_llm_provider(settings),
                 settings=settings,
             )
-            service.ensure_cycle_content(
+            result = service.ensure_cycle_content(
                 workflow.discovery_cycle_id,  # type: ignore[arg-type]
                 workflow,
                 force=force,
@@ -471,6 +588,7 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
         except WorkflowCancelled:
             db.rollback()
             _finalize_cancelled(db, workflows, workflow_id)
+            return
         except Exception as exc:
             db.rollback()
             workflow = workflows.get(workflow_id)
@@ -484,6 +602,8 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
                 workflow.error_message = str(exc)[:2000]
             db.commit()
             logger.exception("content_workflow_failed", extra={"workflow_id": str(workflow_id)})
+            return
+        _auto_quality_after_generation(db, workflow, result)
 
 
 @_workflow_telemetry(WorkflowType.QUALITY_CHECK.value)

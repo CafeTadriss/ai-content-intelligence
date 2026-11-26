@@ -72,7 +72,7 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 3 | Unify cycle / discovery / manual entry into one UX | 🟡 three sidebar entries, three data shapes | `sidebar.tsx`, `input_sources`, `topic_sources` | 1–2 |
 | 4 | Manual + discovery feed the same Source Registry/Cycle | 🟡 both reach discovery, but stored separately | `cycle_sources.py`, `discovery.py` | 2 |
 | 5 | Preserve human checkpoints (topic, selection, review, image, publish) | ✅ | `approvals.py`, `selections.py`, `content.py`, `visual.py`, `publishing.py` | all |
-| 6 | Automate only low-risk orchestration | 🟡 auto-advance covers research only | `workflows.py` | 6 |
+| 6 | Automate only low-risk orchestration | ✅ two opt-in transitions + audit, parallel generation | `services/automation.py`, `services/workflows.py`, `services/content.py` | 6 ✅ |
 | 7 | Preserve persisted runtime settings exactly | ✅ 16 keys in `runtime_settings` | `runtime_settings.py` | all |
 | 8 | No hard-coded counts; admin-editable | 🟡 12/16 keys exposed by `PUT /writer-config/limits` | `api/v1/writer_config.py` | 9 |
 | 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
@@ -1074,7 +1074,7 @@ overview endpoint.
 | 3 — Tavily primary + DDG fallback | DONE | 2026-11-25 | `SearchService` chain (no fan-out), Tavily provider + budget, fallback metadata, tool health, settings UI; **446 passed**; live stack verified |
 | 4 — Tool registry + execution logging | DONE | 2026-11-25 | `app/tools/*` registry+logger, `tool_executions` migration `c8d9e0f1a2b3`, `GET /tools` + `/tools/executions`, monitoring `tools` block, admin "ابزارها" tab, ToolTimeline; **455 passed**; ruff clean; `typecheck`+`build` green |
 | 5 — Smart progressive research | DONE | 2026-11-25 | `ResearchPlanner` + gap analysis + bounded supplementary round (runtime-capped, reason-recorded), cache/fresh counters, plan & gaps endpoints, research-tab plan/gaps UI; **468 passed**; typecheck+build green |
-| 6 — Policy orchestration + parallel generation | NOT_STARTED | — | — |
+| 6 — Policy orchestration + parallel generation | DONE | 2026-11-26 | `automation_policies` (migration `d9e0f1a2b3c4`), `GET/PUT /automation-policies`, auto-advance selections→generation (readiness-gated), auto-QC after generation, parallel generation sized by `content_processes` with per-item isolation; **484 passed** in 231s; ruff clean; typecheck+build green; live stack verified (GET/PUT 200, plan/gaps 200, migration applied) |
 | 7 — Image workflow A + B admin | NOT_STARTED | — | — |
 | 8 — Content types & publishing consolidation | NOT_STARTED | — | — |
 | 9 — Settings completeness & observability | NOT_STARTED | — | — |
@@ -1218,3 +1218,68 @@ executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   credit-budget skip, brief provenance, plan/gaps endpoints incl. 404 and
   no-run cases). Full suite **468 passed in 210.21s**; `ruff check app/ tests/`
   clean; `npm run typecheck` + `npm run build` green.
+
+### Phase 6 record (2026-11-26)
+
+* Policies: `app/models/automation.py` (`AutomationPolicy`, transition unique,
+  enabled persisted only) + migration `d9e0f1a2b3c4_automation_policies.py`
+  (head, revises `c8d9e0f1a2b3`). The catalog is fixed in code
+  (`TRANSITION_CATALOG` in `app/services/automation.py`): an empty table is the
+  shipped default and every stage stays human-started. Human gates are
+  deliberately absent from the catalog; the static `HUMAN_GATES_NOTE`
+  (Persian) is surfaced through the API and admin UI.
+* API: `GET /automation-policies` (editor) returns the full catalog with the
+  human-gates note; `PUT /automation-policies` (admin) persists
+  `{"policies":[{transition,enabled}]}` with `updated_by` from the principal;
+  unknown transitions → 422. Every change and every automatic transition is
+  auditable.
+* Transitions: `auto_advance_after_selections` (selections→generation) fires
+  only when the policy is enabled **and** `_selections_ready` passes — for
+  each of reels/long_form, if the configured target sum > 0 or rows exist, all
+  rows must exist and be submitted, so an early submit can never start a
+  partial plan whose missing channels could never auto-generate
+  (`latest_for` guard also blocks re-runs). `enqueue` conflicts roll back and
+  simply leave the transition un-fired. `_auto_quality_after_generation`
+  (generation→QC) fires only on COMPLETED/PARTIAL results; in worker mode it
+  leaves the PENDING QC row for the worker, in background mode it chains
+  `execute_quality_check_workflow` inline (no request-scoped
+  BackgroundTasks there). Both transitions write
+  `audit_events(actor="system", event_type="automation.transition")` with
+  from/to workflow ids.
+* Parallel generation: `ensure_cycle_content` now runs three phases —
+  A) planning session prepares packages/items and records skips (no LLM
+  calls), B) generation on a `ThreadPoolExecutor` sized by the runtime
+  `content_processes` setting (clamped to unit count, 1 = the exact
+  pre-Phase-6 sequential path), each unit reloaded by id in its own
+  `SessionLocal` session with per-item failure isolation, results collected
+  in submission order, `cancelled` sentinel re-raised as `WorkflowCancelled`,
+  C) aggregation/finalize. `generate_task` remains as the sequential
+  single-task wrapper used by tests and fixtures.
+* Frontend: admin dashboard gained a «خودکارسازی» tab
+  (`automation-policy-panel.tsx`) with one toggle per transition, who/when
+  metadata and the human-gates note from the API; the content tab header shows
+  a parallel-workers pill from `content_processes`
+  (`تولید موازی · N پردازش` / `تولید ترتیبی`).
+* Tests: `tests/test_automation_policies.py` (11 — policy API + RBAC 403,
+  unknown transition, disabled-by-default, enqueue+audit, no-restart rule,
+  submit endpoint e2e with readiness gating, auto-QC on, auto-QC off,
+  failed-generation never advances, admin visibility) and
+  `tests/test_parallel_content.py` (5 — bound respected via a rendezvous
+  provider that asserts real concurrency, clamp to unit count, sequential
+  baseline, per-item isolation → PARTIAL, independent sessions/lost-write
+  check). Full suite **484 passed in 231.02s**; `ruff check app/ tests/`
+  clean; frontend typecheck + build green.
+* Debug note: the full-file automation test run used to hang at the 8th test —
+  root cause was a test helper leaking an unclosed `SessionLocal()` whose
+  idle-in-transaction SELECT on `audit_events` blocked the next test's
+  TRUNCATE (caught live via `pg_stat_activity`). Fixed by closing the session
+  and hardening `_truncate_database` with `SET lock_timeout = '10s'` so future
+  leaks fail fast instead of hanging.
+* Live verification (Docker stack, 2026-11-26): migration applied at startup
+  (`alembic_version = d9e0f1a2b3c4`); `GET/PUT /automation-policies` 200 with
+  `updated_by=admin`; `GET /cycles/{id}/research/plan` returned caps
+  (`max_supplementary_queries: 4`) and 14 planned topics; `POST
+  /cycles/{id}/research/gaps` returned per-topic gap kinds with details;
+  `GET /writer-config/limits` exposes `content_processes` (bound 1–8) and
+  `research_max_supplementary_queries` (bound 0–20); `/health/ready` ready and
+  frontend `/admin` 200.
