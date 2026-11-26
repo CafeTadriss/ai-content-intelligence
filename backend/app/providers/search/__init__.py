@@ -49,7 +49,13 @@ def _build_tavily(settings: Settings) -> TavilySearchProvider:
     )
 
 
-def build_search_provider(settings: Settings) -> SearchProvider:
+def build_search_provider(settings: Settings, *, max_credits: int | None = None) -> SearchProvider:
+    """Build the composite search service.
+
+    ``max_credits`` overrides the per-run budget when given (Phase 9: the
+    runtime ``search_max_credits_per_run`` setting); otherwise the
+    deployment's configured default applies. ``0`` disables search spending.
+    """
     primary_name = settings.search_primary_provider
     fallback_name = settings.search_fallback_provider
     strategy = settings.search_provider_strategy
@@ -77,7 +83,7 @@ def build_search_provider(settings: Settings) -> SearchProvider:
         primary,
         fallback,
         strategy=strategy,
-        max_credits=settings.search_max_credits_per_run,
+        max_credits=settings.search_max_credits_per_run if max_credits is None else max_credits,
     )
 
 

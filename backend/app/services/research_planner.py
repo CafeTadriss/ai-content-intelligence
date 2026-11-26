@@ -118,22 +118,26 @@ class ResearchPlanner:
             "cache": {
                 "enabled": cache_enabled,
                 "available_hits": cache_available,
-                "ttl_days": self.settings.source_cache_ttl_days,
+                "ttl_days": self._runtime.get("source_cache_ttl_days"),
             },
             "caps": self._caps(),
         }
 
     def _caps(self) -> dict[str, Any]:
-        runtime = RuntimeSettingsService(self.db)
+        runtime = self._runtime
         return {
             "sources_per_topic": self.settings.research_sources_per_topic,
             "rss_sources_per_topic": self.settings.research_rss_sources_per_topic,
             "youtube_sources_per_topic": self.settings.research_youtube_sources_per_topic,
-            "search_max_credits_per_run": self.settings.search_max_credits_per_run,
+            "search_max_credits_per_run": runtime.get("search_max_credits_per_run"),
             "max_supplementary_queries": runtime.get("research_max_supplementary_queries"),
             "min_extracted_sources": self.settings.research_min_extracted_sources,
             "min_independent_sources": self.settings.research_min_independent_sources,
         }
+
+    @property
+    def _runtime(self) -> RuntimeSettingsService:
+        return RuntimeSettingsService(self.db)
 
     def _planned_queries(self, topic: Topic) -> list[str]:
         keyword = topic.original_keyword.keyword if topic.original_keyword else None

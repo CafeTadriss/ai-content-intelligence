@@ -112,6 +112,40 @@ function TraceRow({ entry, index }: { entry: TraceEntry; index: number }) {
           </div>
         ) : null}
 
+        {entry.tool_executions.length > 0 ? (
+          <div className="trace-tools">
+            <span className="muted tiny">ثبت فراخوانی‌ها</span>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ابزار</th>
+                    <th>ارائه‌دهنده</th>
+                    <th>فراخوانی</th>
+                    <th>خطا</th>
+                    <th>میانگین</th>
+                    <th>حداکثر</th>
+                    <th>تلاش مجدد</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entry.tool_executions.map((tool) => (
+                    <tr key={`${entry.workflow_id}-${tool.name}-${tool.provider ?? "all"}`}>
+                      <td className="small">{tool.label}</td>
+                      <td className="small mono">{tool.provider ?? "—"}</td>
+                      <td className="mono small">{faNumber(tool.count)}</td>
+                      <td className="mono small">{tool.errors > 0 ? faNumber(tool.errors) : "—"}</td>
+                      <td className="mono small">{`${faNumber(Math.round(tool.avg_duration_ms))}ms`}</td>
+                      <td className="mono small">{`${faNumber(Math.round(tool.max_duration_ms))}ms`}</td>
+                      <td className="mono small">{tool.retries > 0 ? faNumber(tool.retries) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
         {entry.error ? <InlineAlert tone="error" title="خطای عامل">{entry.error}</InlineAlert> : null}
       </div>
     </article>

@@ -2169,6 +2169,24 @@ fieldset.source-set > legend {
   gap: 0.75rem;
 }
 
+.limit-group {
+  padding: 0.9rem 0 0.2rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.limit-group:last-of-type {
+  border-bottom: none;
+}
+
+.limit-group-title {
+  margin: 0 0 0.15rem;
+  font-size: 1rem;
+}
+
+.limit-group > .tiny {
+  margin: 0 0 0.6rem;
+}
+
 .mini-table {
   display: flex;
   flex-direction: column;

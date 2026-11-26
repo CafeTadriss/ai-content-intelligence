@@ -45,7 +45,7 @@ def test_cycle_end_to_end_with_manual_sources_and_duplicate_gate(
 ) -> None:
     # All network access is replaced with deterministic fakes; the rest of the
     # stack (routes, services, database, pgvector) is real.
-    monkeypatch.setattr(workflows_module, "build_search_provider", lambda settings: fake_search)
+    monkeypatch.setattr(workflows_module, "build_search_provider", lambda settings, **kwargs: fake_search)
     monkeypatch.setattr(
         "app.providers.fetch.safe_http.SafeWebFetcher",
         lambda **kwargs: fake_fetcher,

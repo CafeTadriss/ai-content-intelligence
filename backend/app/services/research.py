@@ -691,7 +691,7 @@ class ResearchService:
                                 provider=candidate.provider,
                                 extraction_method=extracted.method,
                                 fetched_at=now,
-                                expires_at=now + timedelta(days=self.settings.source_cache_ttl_days),
+                                expires_at=now + timedelta(days=self._cache_ttl_days()),
                                 raw_metadata={"final_url": fetched.final_url},
                             )
                     else:
@@ -877,6 +877,10 @@ class ResearchService:
             seen.add(variant.casefold())
             variants.append({"query": variant, "reason": kinds})
         return variants
+
+    def _cache_ttl_days(self) -> int:
+        """Phase 9: cache TTL is runtime-editable (`source_cache_ttl_days`)."""
+        return RuntimeSettingsService(self.db).get("source_cache_ttl_days")
 
     @staticmethod
     def _cache_summary(source_rows: list[ResearchSource]) -> dict[str, int]:

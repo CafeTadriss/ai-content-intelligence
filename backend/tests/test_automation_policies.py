@@ -197,7 +197,7 @@ def test_submit_endpoint_auto_starts_generation_when_enabled(
     """
     import app.services.workflows as workflows_module
 
-    monkeypatch.setattr(workflows_module, "build_search_provider", lambda settings: fake_search)
+    monkeypatch.setattr(workflows_module, "build_search_provider", lambda settings, **kwargs: fake_search)
     monkeypatch.setattr("app.providers.fetch.safe_http.SafeWebFetcher", lambda **kwargs: fake_fetcher)
     monkeypatch.setattr(
         "app.providers.extraction.trafilatura.TrafilaturaExtractor",

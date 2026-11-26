@@ -939,18 +939,26 @@ def test_runtime_limits_update_requires_admin(rbac_client) -> None:
 
     denied = client.put(
         "/api/v1/writer-config/limits",
-        json={"llm_max_attempts": 5},
+        json={"content_processes": 3},
         headers=_headers(tokens["ai"]),
     )
     assert denied.status_code == 403
 
     allowed = client.put(
         "/api/v1/writer-config/limits",
-        json={"llm_max_attempts": 5},
+        json={"content_processes": 3},
         headers=_headers(tokens["admin"]),
     )
     assert allowed.status_code == 200, allowed.text
     assert "bounds" in allowed.json()
+
+    # Phase 9: unknown keys are rejected (422) instead of silently ignored.
+    unknown = client.put(
+        "/api/v1/writer-config/limits",
+        json={"llm_max_attempts": 5},
+        headers=_headers(tokens["admin"]),
+    )
+    assert unknown.status_code == 422
 
 
 def test_cycle_sources_are_scoped(rbac_client, seeded) -> None:

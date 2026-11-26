@@ -534,6 +534,7 @@ export interface CycleMonitoring {
   sources: { total: number; failed: number; attached: number };
   workflows: MonitoringWorkflow[];
   tools: ToolLogSummary;
+  metrics?: CycleMetrics;
   generated_at: string;
 }
 
@@ -608,7 +609,55 @@ export interface TraceEntry {
   inputs: TraceLink[];
   outputs: TraceLink[];
   tool_calls: TraceToolCall[];
+  // Phase 9: real per-tool records from the structured tool log.
+  tool_executions: TraceToolExecution[];
   error: string | null;
+}
+
+export interface TraceToolExecution {
+  name: string;
+  label: string;
+  provider: string | null;
+  detail: string;
+  status: "ok" | "degraded" | "error";
+  count: number;
+  errors: number;
+  avg_duration_ms: number;
+  max_duration_ms: number;
+  retries: number;
+  providers?: number;
+}
+
+export interface TraceToolSummary {
+  total_calls: number;
+  total_errors: number;
+  error_rate: number | null;
+  tools: TraceToolExecution[];
+}
+
+export interface CycleMetrics {
+  tools: { total: number; errors: number; error_rate: number | null };
+  cache: { hits: number; total: number; hit_rate: number | null };
+  search: {
+    fallbacks: number;
+    calls: number;
+    fallback_rate: number | null;
+    credits_used: number;
+    max_credits: number;
+  };
+  llm: {
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+    by_model: Array<{
+      provider: string;
+      model: string;
+      calls: number;
+      input_tokens: number;
+      output_tokens: number;
+    }>;
+  };
 }
 
 export interface ActiveAgent {
@@ -626,6 +675,7 @@ export interface PipelineTrace {
   cycle_id: string;
   active_agent: ActiveAgent | null;
   entries: TraceEntry[];
+  tool_summary?: TraceToolSummary;
   generated_at: string;
 }
 

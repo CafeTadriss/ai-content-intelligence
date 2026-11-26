@@ -174,6 +174,114 @@ class CycleMonitoringService:
             latest.setdefault(row.workflow_type, row)
         return latest
 
+    def _metrics(self, cycle_id: uuid.UUID) -> dict[str, Any]:
+        """Phase 9: derived health metrics for the dashboard cards.
+
+        Read-only and fully derived from existing tables — cache hit rate from
+        research-source provenance, fallback/credit figures from the persisted
+        search stats, tool error rate from the tool log and token cost from
+        ``llm_usage``.
+        """
+        # --- tool error rate -------------------------------------------------
+        tool_total = _count(self.db, ToolExecution, ToolExecution.discovery_cycle_id == cycle_id)
+        tool_errors = _count(
+            self.db,
+            ToolExecution,
+            ToolExecution.discovery_cycle_id == cycle_id,
+            ToolExecution.status != "success",
+        )
+
+        # --- cache hit rate --------------------------------------------------
+        from app.models.research import ResearchRun, ResearchSource
+
+        cache_flag = ResearchSource.source_metadata["cache_hit"].astext
+        cycle_sources = (
+            select(ResearchSource.id)
+            .join(ResearchRun, ResearchRun.id == ResearchSource.research_run_id)
+            .join(Topic, Topic.id == ResearchRun.topic_id)
+            .where(Topic.discovery_cycle_id == cycle_id)
+        )
+        extracted_total = int(self.db.scalar(select(func.count()).select_from(cycle_sources.subquery())) or 0)
+        cache_hits = int(
+            self.db.scalar(
+                select(func.count()).select_from(cycle_sources.where(cache_flag == "true").subquery())
+            )
+            or 0
+        )
+
+        # --- search fallbacks + credits (persisted per-run search stats) ------
+        fallback_count = 0
+        credits_used = 0
+        max_credits = 0
+        search_calls = 0
+        search_blocks: list[dict[str, Any]] = []
+        for workflow in self._latest_workflows(cycle_id).values():
+            stats = (workflow.extra_metadata or {}).get("search")
+            if not isinstance(stats, dict):
+                continue
+            search_blocks.append(stats)
+            fallback_count += int(stats.get("fallback_count") or 0)
+            credits_used += int(stats.get("credits_used") or 0)
+            max_credits += int(stats.get("max_credits") or 0)
+            search_calls += int(stats.get("queries") or 0) or int(stats.get("credits_used") or 0)
+
+        # --- LLM token cost --------------------------------------------------
+        from app.models.workflow import LLMUsage
+
+        usage_rows = self.db.execute(
+            select(
+                LLMUsage.provider,
+                LLMUsage.model,
+                func.count(LLMUsage.id).label("calls"),
+                func.coalesce(func.sum(LLMUsage.input_tokens), 0).label("input_tokens"),
+                func.coalesce(func.sum(LLMUsage.output_tokens), 0).label("output_tokens"),
+            )
+            .join(WorkflowRun, WorkflowRun.id == LLMUsage.workflow_run_id)
+            .where(WorkflowRun.discovery_cycle_id == cycle_id)
+            .group_by(LLMUsage.provider, LLMUsage.model)
+            .order_by(func.count(LLMUsage.id).desc())
+        ).all()
+        by_model = [
+            {
+                "provider": provider,
+                "model": model,
+                "calls": int(calls),
+                "input_tokens": int(input_tokens or 0),
+                "output_tokens": int(output_tokens or 0),
+            }
+            for provider, model, calls, input_tokens, output_tokens in usage_rows
+        ]
+        llm_calls = sum(row["calls"] for row in by_model)
+        input_tokens = sum(row["input_tokens"] for row in by_model)
+        output_tokens = sum(row["output_tokens"] for row in by_model)
+
+        return {
+            "tools": {
+                "total": tool_total,
+                "errors": tool_errors,
+                "error_rate": round(tool_errors / tool_total, 4) if tool_total else None,
+            },
+            "cache": {
+                "hits": cache_hits,
+                "total": extracted_total,
+                "hit_rate": round(cache_hits / extracted_total, 4) if extracted_total else None,
+            },
+            "search": {
+                "fallbacks": fallback_count,
+                "calls": search_calls,
+                "fallback_rate": round(fallback_count / search_calls, 4) if search_calls else None,
+                "credits_used": credits_used,
+                "max_credits": max_credits,
+            },
+            "llm": {
+                "calls": llm_calls,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+                "by_model": by_model,
+            },
+        }
+
     def build(self, cycle_id: uuid.UUID) -> dict[str, Any]:
         cycle = self._cycle(cycle_id)
         workflows = self._latest_workflows(cycle_id)
@@ -350,6 +458,7 @@ class CycleMonitoringService:
             overall = "in_progress"
 
         trace = PipelineTraceService(self.db).build(cycle_id)
+        metrics = self._metrics(cycle_id)
 
         return {
             "cycle_id": cycle.id,
@@ -384,6 +493,7 @@ class CycleMonitoringService:
                 for workflow in workflows.values()
             ],
             "tools": tool_log,
+            "metrics": metrics,
             "generated_at": datetime.now(UTC).isoformat(),
         }
 

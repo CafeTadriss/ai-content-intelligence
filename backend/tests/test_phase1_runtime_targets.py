@@ -390,3 +390,79 @@ def test_env_fallback_can_select_openrouter_images(db) -> None:  # type: ignore[
     assert config.provider_type == "openrouter_images"
     assert config.base_url == "https://openrouter.ai/api/v1"
     assert config.model_name == "recraft/recraft-v4.1-flash-v2:free"
+
+
+# ---------------------------------------------------- Phase 9: settings completeness
+
+
+def test_all_runtime_keys_round_trip_through_the_api(client, db, seeded) -> None:
+    """Every DEFAULT_LIMITS key is accepted by PUT, persisted and returned.
+
+    Phase 9 guard against contract drift: the payload schema is generated
+    from LIMIT_BOUNDS, so this enumeration must stay in sync.
+    """
+    from app.services.runtime_settings import DEFAULT_LIMITS, LIMIT_BOUNDS
+
+    service = RuntimeSettingsService(db)
+    payload = {}
+    for key, (_low, high) in LIMIT_BOUNDS.items():
+        current = service.get_limits()[key]
+        payload[key] = high - 1 if current >= high else current + 1
+
+    response = client.put("/api/v1/writer-config/limits", json=payload)
+    assert response.status_code == 200, response.text
+    values = response.json()["values"]
+    for key, target in payload.items():
+        assert values[key] == target, f"{key} did not round-trip"
+
+    # Persisted: a fresh read sees the same values.
+    again = client.get("/api/v1/writer-config/limits")
+    assert again.status_code == 200
+    assert again.json()["values"] == values
+
+    # Bounds ride along for every key.
+    assert set(again.json()["bounds"]) == set(DEFAULT_LIMITS)
+
+
+def test_unknown_and_out_of_bounds_keys_are_rejected(client, seeded) -> None:
+    """Unknown keys get a 422 — never a silent no-op (Phase 9)."""
+    unknown = client.put("/api/v1/writer-config/limits", json={"definitely_not_a_key": 5})
+    assert unknown.status_code == 422
+
+    above = client.put("/api/v1/writer-config/limits", json={"content_processes": 99})
+    assert above.status_code == 422
+
+    below = client.put("/api/v1/writer-config/limits", json={"content_processes": 0})
+    assert below.status_code == 422
+
+
+def test_service_rejects_unknown_keys_and_preserves_current_values(db, seeded) -> None:
+    """Direct service callers get a ValueError for unknown keys."""
+    service = RuntimeSettingsService(db)
+    before = service.get_limits()
+
+    with pytest.raises(ValueError, match="Unknown runtime limit"):
+        service.update_limits({"not_a_real_limit": 3})
+
+    assert service.get_limits() == before  # nothing changed, nothing reset
+
+
+def test_phase9_search_and_cache_keys_editable_and_consumed(client, db, seeded) -> None:
+    """The search budget and cache TTL are runtime-editable and read back."""
+    response = client.put(
+        "/api/v1/writer-config/limits",
+        json={"search_max_credits_per_run": 7, "source_cache_ttl_days": 45},
+    )
+    assert response.status_code == 200, response.text
+    values = response.json()["values"]
+    assert values["search_max_credits_per_run"] == 7
+    assert values["source_cache_ttl_days"] == 45
+
+    service = RuntimeSettingsService(db)
+    assert service.get("search_max_credits_per_run") == 7
+    assert service.get("source_cache_ttl_days") == 45
+
+    # The writer-config page reads the runtime value for the search config.
+    page = client.get("/api/v1/writer-config")
+    assert page.status_code == 200
+    assert page.json()["search"]["max_credits_per_run"] == 7

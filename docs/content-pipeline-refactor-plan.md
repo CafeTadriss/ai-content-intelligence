@@ -74,7 +74,7 @@ Legend: ✅ present & tested · 🟡 partial · ❌ missing · 🔒 intentionall
 | 5 | Preserve human checkpoints (topic, selection, review, image, publish) | ✅ | `approvals.py`, `selections.py`, `content.py`, `visual.py`, `publishing.py` | all |
 | 6 | Automate only low-risk orchestration | ✅ two opt-in transitions + audit, parallel generation | `services/automation.py`, `services/workflows.py`, `services/content.py` | 6 ✅ |
 | 7 | Preserve persisted runtime settings exactly | ✅ 16 keys in `runtime_settings` | `runtime_settings.py` | all |
-| 8 | No hard-coded counts; admin-editable | 🟡 12/16 keys exposed by `PUT /writer-config/limits` | `api/v1/writer_config.py` | 9 |
+| 8 | No hard-coded counts; admin-editable | ✅ all 19 runtime keys via `PUT /writer-config/limits` (schema generated from `LIMIT_BOUNDS`, unknown keys 422) | `api/v1/writer_config.py`, `services/runtime_settings.py` | 9 |
 | 9 | Tavily primary search (native API), DuckDuckGo fallback | ✅ | `providers/search/tavily.py`, `service.py` | 3 ✅ |
 | 10 | Never call all providers automatically; record fallback reason | ✅ ordered chain, reason on each result | `providers/search/service.py` | 3 ✅ |
 | 11 | Smart progressive research (shallow → cache → deep after approval → gap → supplementary → brief) | ✅ planner + gap loop + cache-first | `services/research_planner.py`, `services/research.py` | 5 ✅ |
@@ -1077,7 +1077,7 @@ overview endpoint.
 | 6 — Policy orchestration + parallel generation | DONE | 2026-11-26 | `automation_policies` (migration `d9e0f1a2b3c4`), `GET/PUT /automation-policies`, auto-advance selections→generation (readiness-gated), auto-QC after generation, parallel generation sized by `content_processes` with per-item isolation; **484 passed** in 231s; ruff clean; typecheck+build green; live stack verified (GET/PUT 200, plan/gaps 200, migration applied) |
 | 7 — Image workflow A + B admin | DONE | 2026-11-26 | `image_provider_configs` + `is_default`/`models`/`last_tested_at` (migration `e0f1a2b3c4d5`), admin CRUD + DELETE + set-default + connection test + model list (keys stay env-var names, `key_configured` boolean only), default→active→env resolution order, admin «تصاویر» tab; **492 passed** in 381s; ruff clean; typecheck+build green |
 | 8 — Content types & publishing consolidation | DONE | 2026-11-26 | Channels verified (only 4 in `ContentChannel`), `GET /publishing/overview` (read model over existing tables: Telegram jobs + blog articles + policies + attempt totals, category-scoped), publishing page retitled «مدیریت انتشار تلگرام و بلاگ» with overview strip + blog-articles table; **495 passed** in 213s; ruff clean; typecheck+build green |
-| 9 — Settings completeness & observability | NOT_STARTED | — | — |
+| 9 — Settings completeness & observability | DONE | 2026-11-26 | `RuntimeLimitsUpdate` generated from `LIMIT_BOUNDS` (17→19 keys incl. `search_max_credits_per_run` + `source_cache_ttl_days`), unknown keys 422 + service-level ValueError; search budget & cache TTL consumed at runtime by discovery/research/planner/writer-config; `PipelineTraceService` gained per-stage `tool_executions` (per tool+provider calls/errors/avg-max durations/retries) and cycle-wide `tool_summary`; `/cycles/{id}/monitoring` gained `metrics` (tool error rate, cache hit rate, fallback rate + credits, LLM token cost by model); writer-config page grouped by stage with all keys; monitoring page got health cards + trace table; **501 passed** in 218s; ruff clean; typecheck+build green |
 | 10 — Hardening, docs, full verification | NOT_STARTED | — | — |
 
 ### Baseline record
@@ -1352,3 +1352,56 @@ executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   overview is read-only and the enqueue gate still 404s unreviewed items.
   Existing `test_phase6_telegram.py`, `test_phase5_blog.py` green. Full
   suite **495 passed in 213.58s**; ruff clean; typecheck + build green.
+
+### Phase 9 record (2026-11-26)
+
+* Settings completeness: the flat 12-key `RuntimeLimitsUpdate` was replaced by
+  a schema **generated from `LIMIT_BOUNDS`** (`pydantic.create_model` with
+  `extra="forbid"` and `ge/le` from the bounds) in
+  `app/api/v1/writer_config.py`, so the payload can never drift from the
+  bounds again: all 19 keys are accepted, unknown keys → 422 (previously they
+  were silently skipped — one RBAC test relied on that and was fixed to use a
+  real key, now also asserting 422), out-of-bounds → 422 early.
+  `RuntimeSettingsService.update_limits` raises `ValueError("Unknown runtime
+  limit: …")` for unknown keys as the second line of defense; nothing resets
+  existing rows (the update only touches provided keys).
+* Additive settings: `search_max_credits_per_run` (bounds 0–500; 0 = paid
+  search off) and `source_cache_ttl_days` (1–365) joined
+  `DEFAULT_LIMITS`/`LIMIT_BOUNDS`, seeded at import from the deployment's
+  env-derived settings (`_deployment_default`) so a deployment with env
+  overrides keeps its values until an admin overrides at runtime. Consumers
+  now read the runtime value: `build_search_provider(settings, max_credits=…)`
+  (callers: discovery + research workflows in `services/workflows.py`,
+  `services/source_discovery.py`), the research cache expiry
+  (`services/research.py::_cache_ttl_days`), planner caps and cache TTL
+  (`services/research_planner.py`) and the writer-config page's
+  `search.max_credits_per_run`.
+* Trace: `PipelineTraceService` entries gained a `tool_executions` block —
+  per (tool, provider) call counts, error counts, avg/max `duration_ms` and
+  retries — aggregated read-only from `tool_executions` per stage's workflow
+  ids, plus a cycle-wide `tool_summary` (per tool: calls, errors, avg/max
+  duration, distinct providers; total calls/errors/error_rate). The existing
+  metadata-derived `tool_calls` chips stay untouched (additive).
+* Monitoring metrics: `CycleMonitoringService.build` now returns a `metrics`
+  block — tool error rate (from `tool_executions`), cache hit rate (from
+  `research_sources.source_metadata.cache_hit` over the cycle's sources),
+  search fallback rate + credits used/max (from the persisted `search` stats
+  in workflow metadata) and LLM token cost (from `llm_usage`: calls,
+  input/output tokens, per provider+model rows). All derived, no writes, no
+  migration.
+* Frontend: writer-config limits are grouped by stage (کشف موضوع / تأیید
+  موضوع / انتخاب کانال‌ها / پژوهش و جست‌وجو / اجرای موازی) with all 19 keys
+  editable, hints showing the live bounds; keys unknown to the UI still render
+  in a «سایر» group so future backend keys can never disappear. The cycle
+  monitoring page gained a 5-card health strip (tool success rate, cache hit
+  rate, search fallback rate, LLM token cost, output tokens) and the agent
+  trace rows render a «ثبت فراخوانی‌ها» table with per-tool durations/errors.
+* Tests: `test_phase1_runtime_targets.py` +4 (all 19 keys round-trip via PUT
+  and persist, unknown/out-of-bounds 422, service ValueError preserves values,
+  new keys consumed by the writer-config page) and
+  `test_cancellation_trace_health.py` +2 (trace carries per-tool execution
+  records with durations + cycle summary; monitoring metrics derive error
+  rates, fallbacks, cache and token totals). Two workflow tests monkeypatching
+  `build_search_provider` with single-arg lambdas were updated for the new
+  keyword. Full suite **501 passed in 218.60s**; `ruff check app/ tests/`
+  clean; frontend typecheck + build green.

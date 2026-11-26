@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_admin
@@ -69,10 +69,12 @@ class SearchConfigRead(BaseModel):
     effective_fallback_provider: str | None
 
 
-def _search_config(settings) -> SearchConfigRead:  # type: ignore[no-untyped-def]
+def _search_config(db: Session, settings) -> SearchConfigRead:  # type: ignore[no-untyped-def]
     from app.providers.search import build_search_provider, tavily_configured
+    from app.services.runtime_settings import RuntimeSettingsService
 
-    provider = build_search_provider(settings)
+    budget = RuntimeSettingsService(db).get("search_max_credits_per_run")
+    provider = build_search_provider(settings, max_credits=budget)
     primary = getattr(provider, "primary", None)
     fallback = getattr(provider, "fallback", None)
     return SearchConfigRead(
@@ -81,7 +83,7 @@ def _search_config(settings) -> SearchConfigRead:  # type: ignore[no-untyped-def
             None if settings.search_fallback_provider == "none" else settings.search_fallback_provider
         ),
         strategy=settings.search_provider_strategy,
-        max_credits_per_run=settings.search_max_credits_per_run,
+        max_credits_per_run=budget,
         tavily_configured=tavily_configured(settings),
         tavily_base_url=settings.tavily_base_url,
         tavily_search_depth=settings.tavily_search_depth,
@@ -106,19 +108,25 @@ class RuntimeLimitsRead(BaseModel):
     bounds: dict[str, list[int]]
 
 
-class RuntimeLimitsUpdate(BaseModel):
-    discovery_target_ai: int | None = Field(default=None)
-    discovery_target_academic: int | None = Field(default=None)
-    discovery_results_per_keyword: int | None = Field(default=None)
-    discovery_max_queries_per_category: int | None = Field(default=None)
-    approval_target_ai: int | None = Field(default=None)
-    approval_target_academic: int | None = Field(default=None)
-    reels_target_ai: int | None = Field(default=None)
-    reels_target_academic: int | None = Field(default=None)
-    long_form_target_ai: int | None = Field(default=None)
-    long_form_target_academic: int | None = Field(default=None)
-    discovery_processes: int | None = Field(default=None)
-    content_processes: int | None = Field(default=None)
+def _runtime_limits_update_model() -> type[BaseModel]:
+    """Generate the PUT payload from LIMIT_BOUNDS so the two never drift.
+
+    Phase 9: every ``LIMIT_BOUNDS`` key is accepted as an optional field and
+    unknown keys are rejected (422) instead of silently no-op-ing. Bounds are
+    enforced here (early 422) and again by the service (direct callers).
+    """
+    fields: dict[str, tuple[type, Any]] = {
+        key: (int | None, Field(default=None, ge=low, le=high))
+        for key, (low, high) in sorted(LIMIT_BOUNDS.items())
+    }
+    return create_model(
+        "RuntimeLimitsUpdate",
+        __config__=ConfigDict(extra="forbid"),
+        **fields,
+    )
+
+
+RuntimeLimitsUpdate = _runtime_limits_update_model()
 
 
 def _prompt_file(relative_path: str) -> PromptFileRead:
@@ -172,7 +180,7 @@ def get_writer_config(db: Annotated[Session, Depends(get_db)]) -> WriterConfigPa
         shared_prompt_files=shared,
         writers=writers,
         limits=limits,
-        search=_search_config(settings),
+        search=_search_config(db, settings),
     )
 
 

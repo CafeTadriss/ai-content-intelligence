@@ -143,23 +143,72 @@ function channelToneName(channel: string): "sky" | "rose" | "amber" | "violet" |
   return "neutral";
 }
 
-const LIMIT_LABELS: Array<{ key: string; label: string; hint: string }> = [
-  { key: "discovery_target_ai", label: "هدف کشف هوش مصنوعی", hint: "تعداد کاندید موردنیاز در هر چرخه" },
-  { key: "discovery_target_academic", label: "هدف کشف آکادمیک", hint: "تعداد کاندید موردنیاز در هر چرخه" },
-  { key: "discovery_results_per_keyword", label: "نتیجه به‌ازای هر کلیدواژه", hint: "برای آزمون سریع‌تر کوچک کنید" },
-  { key: "discovery_max_queries_per_category", label: "حداکثر جست‌وجو در هر دسته", hint: "سقف کوئری‌های هر دسته" },
-  { key: "approval_target_ai", label: "تأیید موردنیاز هوش مصنوعی", hint: "پیش‌فرض ۱۵" },
-  { key: "approval_target_academic", label: "تأیید موردنیاز آکادمیک", hint: "پیش‌فرض ۱۵" },
-  { key: "reels_target_ai", label: "انتخاب ریلز هوش مصنوعی", hint: "پیش‌فرض ۷" },
-  { key: "reels_target_academic", label: "انتخاب ریلز آکادمیک", hint: "پیش‌فرض ۷" },
-  { key: "long_form_target_ai", label: "انتخاب بلندمدت هوش مصنوعی", hint: "پیش‌فرض ۷" },
-  { key: "long_form_target_academic", label: "انتخاب بلندمدت آکادمیک", hint: "پیش‌فرض ۷" },
-  { key: "discovery_target_default", label: "هدف کشف دسته‌های تازه", hint: "برای هر دسته تازه افزوده‌شده" },
-  { key: "approval_target_default", label: "تأیید موردنیاز دسته‌های تازه", hint: "پیش‌فرض ۱۵" },
-  { key: "reels_target_default", label: "انتخاب ریلز دسته‌های تازه", hint: "پیش‌فرض ۷" },
-  { key: "long_form_target_default", label: "انتخاب بلندمدت دسته‌های تازه", hint: "پیش‌فرض ۷" },
-  { key: "discovery_processes", label: "فرایندهای کشف", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
-  { key: "content_processes", label: "فرایندهای تولید محتوا", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
+const LIMIT_LABELS: Record<string, { label: string; hint: string }> = {
+  // کشف موضوع
+  discovery_target_ai: { label: "هدف کشف هوش مصنوعی", hint: "تعداد کاندید موردنیاز در هر چرخه" },
+  discovery_target_academic: { label: "هدف کشف آکادمیک", hint: "تعداد کاندید موردنیاز در هر چرخه" },
+  discovery_target_default: { label: "هدف کشف دسته‌های تازه", hint: "برای هر دسته تازه افزوده‌شده" },
+  discovery_results_per_keyword: { label: "نتیجه به‌ازای هر کلیدواژه", hint: "برای آزمون سریع‌تر کوچک کنید" },
+  discovery_max_queries_per_category: { label: "حداکثر جست‌وجو در هر دسته", hint: "سقف کوئری‌های هر دسته" },
+  // تأیید موضوع
+  approval_target_ai: { label: "تأیید موردنیاز هوش مصنوعی", hint: "پیش‌فرض ۱۵" },
+  approval_target_academic: { label: "تأیید موردنیاز آکادمیک", hint: "پیش‌فرض ۱۵" },
+  approval_target_default: { label: "تأیید موردنیاز دسته‌های تازه", hint: "پیش‌فرض ۱۵" },
+  // اهداف کانال‌ها
+  reels_target_ai: { label: "انتخاب ریلز هوش مصنوعی", hint: "پیش‌فرض ۷" },
+  reels_target_academic: { label: "انتخاب ریلز آکادمیک", hint: "پیش‌فرض ۷" },
+  reels_target_default: { label: "انتخاب ریلز دسته‌های تازه", hint: "پیش‌فرض ۷" },
+  long_form_target_ai: { label: "انتخاب بلندمدت هوش مصنوعی", hint: "پیش‌فرض ۷" },
+  long_form_target_academic: { label: "انتخاب بلندمدت آکادمیک", hint: "پیش‌فرض ۷" },
+  long_form_target_default: { label: "انتخاب بلندمدت دسته‌های تازه", hint: "پیش‌فرض ۷" },
+  // پژوهش و جست‌وجو
+  research_max_supplementary_queries: { label: "جست‌وجوی مکمل پژوهش", hint: "۰ = خاموش؛ برای پر کردن شکاف‌ها" },
+  search_max_credits_per_run: { label: "اعتبار جست‌وجو در هر اجرا", hint: "۰ = جست‌وجوی پرداختی خاموش" },
+  source_cache_ttl_days: { label: "ماندگاری کش منابع (روز)", hint: "اعتبار نتایج ذخیره‌شده" },
+  // اجرای موازی
+  discovery_processes: { label: "فرایندهای کشف", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
+  content_processes: { label: "فرایندهای تولید محتوا", hint: "تعداد پردازش هم‌زمان (۱ تا ۸)" },
+};
+
+const LIMIT_GROUPS: Array<{ title: string; description: string; keys: string[] }> = [
+  {
+    title: "کشف موضوع",
+    description: "تعداد کاندیدهایی که هر چرخه کشف می‌کند.",
+    keys: [
+      "discovery_target_ai",
+      "discovery_target_academic",
+      "discovery_target_default",
+      "discovery_results_per_keyword",
+      "discovery_max_queries_per_category",
+    ],
+  },
+  {
+    title: "تأیید موضوع",
+    description: "سقف تأیید سردبیر در هر دسته؛ اهداف هدف‌اند نه گارد سخت.",
+    keys: ["approval_target_ai", "approval_target_academic", "approval_target_default"],
+  },
+  {
+    title: "انتخاب کانال‌ها",
+    description: "اهداف ریلز و تولید بلند برای هر دسته.",
+    keys: [
+      "reels_target_ai",
+      "reels_target_academic",
+      "reels_target_default",
+      "long_form_target_ai",
+      "long_form_target_academic",
+      "long_form_target_default",
+    ],
+  },
+  {
+    title: "پژوهش و جست‌وجو",
+    description: "سقف‌های پژوهش پیش‌رونده، اعتبار جست‌وجو و کش منابع.",
+    keys: ["research_max_supplementary_queries", "search_max_credits_per_run", "source_cache_ttl_days"],
+  },
+  {
+    title: "اجرای موازی",
+    description: "تعداد پردازش هم‌زمان کشف و تولید؛ ۱ یعنی ترتیبی.",
+    keys: ["discovery_processes", "content_processes"],
+  },
 ];
 
 function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
@@ -191,10 +240,14 @@ function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
   if (limits.loading) return <LoadingBlock label="در حال خواندن محدودیت‌های اجرا…" />;
   if (limits.error) return <ErrorState message={limits.error} retry={limits.reload} />;
 
+  const known = new Set(LIMIT_GROUPS.flatMap((group) => group.keys));
+  // Keys the backend knows but this UI has not grouped yet — always rendered.
+  const rest = Object.keys(limits.data?.values ?? {}).filter((key) => !known.has(key));
+
   return (
     <SectionCard
-      title="محدودیت‌های اجرا (برای آزمون)"
-      description="تعداد کشف، تأیید، انتخاب و پردازش‌های هم‌زمان را بدون تغییر کد تنظیم کنید."
+      title="محدودیت‌های اجرا"
+      description="همه‌ی سقف‌های اجرا بدون تغییر کد تنظیم می‌شوند و بلافاصله در پایگاه‌داده ذخیره می‌شوند."
       action={
         <button type="button" className="button" onClick={save} disabled={busy}>
           ذخیره محدودیت‌ها
@@ -203,24 +256,66 @@ function LimitsEditor({ limits }: { limits: ResourceState<RuntimeLimits> }) {
     >
       {error ? <InlineAlert tone="error" title="خطا">{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success" title="ذخیره شد">{notice}</InlineAlert> : null}
-      <div className="form-grid">
-        {LIMIT_LABELS.map((item) => {
-          const bounds = limits.data?.bounds[item.key];
-          return (
-            <Field key={item.key} label={item.label} hint={item.hint}>
-              <input
-                type="number"
-                min={bounds?.[0] ?? 1}
-                max={bounds?.[1] ?? 500}
-                value={values[item.key] ?? 0}
-                onChange={(event) =>
-                  setValues((current) => ({ ...current, [item.key]: Number(event.target.value) || 0 }))
-                }
-              />
-            </Field>
-          );
-        })}
-      </div>
+      {LIMIT_GROUPS.map((group) => (
+        <div key={group.title} className="limit-group">
+          <h3 className="limit-group-title">{group.title}</h3>
+          <p className="muted tiny">{group.description}</p>
+          <div className="form-grid">
+            {group.keys.map((key) => {
+              const meta = LIMIT_LABELS[key];
+              const bounds = limits.data?.bounds[key];
+              return (
+                <Field
+                  key={key}
+                  label={meta?.label ?? key}
+                  hint={
+                    bounds && bounds.length === 2
+                      ? `محدوده: ${faNumber(bounds[0] ?? 0)} تا ${faNumber(bounds[1] ?? 0)}`
+                      : meta?.hint
+                  }
+                >
+                  <input
+                    type="number"
+                    min={bounds?.[0] ?? 1}
+                    max={bounds?.[1] ?? 500}
+                    value={values[key] ?? 0}
+                    onChange={(event) =>
+                      setValues((current) => ({ ...current, [key]: Number(event.target.value) || 0 }))
+                    }
+                  />
+                </Field>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      {rest.length > 0 ? (
+        <div className="limit-group">
+          <h3 className="limit-group-title">سایر</h3>
+          <div className="form-grid">
+            {rest.map((key) => {
+              const bounds = limits.data?.bounds[key];
+              return (
+                <Field
+                  key={key}
+                  label={key}
+                  hint={bounds && bounds.length === 2 ? `محدوده: ${faNumber(bounds[0] ?? 0)} تا ${faNumber(bounds[1] ?? 0)}` : undefined}
+                >
+                  <input
+                    type="number"
+                    min={bounds?.[0] ?? 0}
+                    max={bounds?.[1] ?? 1000}
+                    value={values[key] ?? 0}
+                    onChange={(event) =>
+                      setValues((current) => ({ ...current, [key]: Number(event.target.value) || 0 }))
+                    }
+                  />
+                </Field>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </SectionCard>
   );
 }

@@ -4,11 +4,22 @@ import { useParams } from "next/navigation";
 
 import { ActiveAgentHero, PipelineTracePanel } from "@/components/pipeline-trace";
 import { ToolHealthPanel } from "@/components/tool-health-panel";
-import { Badge, Card, EmptyState, ErrorState, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
+import {
+  Badge,
+  Card,
+  EmptyState,
+  ErrorState,
+  InlineAlert,
+  LoadingBlock,
+  PageHeader,
+  ProgressBar,
+  SectionCard,
+  StatCard,
+} from "@/components/ui";
 import { CancelWorkflowButton, isCancellable } from "@/components/workflow-cancel";
 import { apiGet } from "@/lib/api";
 import { faDate, faNumber, labelOf, STATUS_LABELS, statusTone, workflowTypeLabel } from "@/lib/format";
-import type { CycleMonitoring, ToolLogSummary } from "@/lib/types";
+import type { CycleMetrics, CycleMonitoring, ToolLogSummary } from "@/lib/types";
 import { usePolling, useResource } from "@/lib/use-api";
 
 const STAGE_TONE: Record<string, "green" | "amber" | "red" | "sky" | "neutral"> = {
@@ -55,6 +66,8 @@ export default function MonitoringPage() {
       />
 
       <ActiveAgentHero trace={data.trace} />
+
+      {data.metrics ? <MetricsCards metrics={data.metrics} /> : null}
 
       <div className="stat-grid stat-grid-4">
         <div className="stat-card tone-sky">
@@ -199,8 +212,52 @@ function primaryInputValue(summary: Record<string, unknown>): string {
   return typeof candidate === "string" && candidate ? candidate : "—";
 }
 
-function ToolTimeline({ tools }: { tools: ToolLogSummary }) {
-  const recent = tools?.recent ?? [];
+function percent(value: number | null | undefined): string {
+  return value == null ? "—" : `${faNumber(Math.round(value * 1000) / 10)}٪`;
+}
+
+function MetricsCards({ metrics }: { metrics: CycleMetrics }) {
+  const creditsHint =
+    metrics.search.max_credits > 0
+      ? `${faNumber(metrics.search.credits_used)} از ${faNumber(metrics.search.max_credits)} اعتبار`
+      : `${faNumber(metrics.search.credits_used)} اعتبار مصرف‌شده`;
+  return (
+    <div className="stat-grid stat-grid-5">
+      <StatCard
+        label="نرخ موفقیت ابزارها"
+        value={percent(metrics.tools.error_rate == null ? null : 1 - metrics.tools.error_rate)}
+        hint={`${faNumber(metrics.tools.errors)} خطا از ${faNumber(metrics.tools.total)} فراخوانی`}
+        tone={metrics.tools.error_rate && metrics.tools.error_rate > 0.15 ? "red" : "green"}
+      />
+      <StatCard
+        label="نرخ کش منابع"
+        value={percent(metrics.cache.hit_rate)}
+        hint={`${faNumber(metrics.cache.hits)} برداشت از ${faNumber(metrics.cache.total)} منبع`}
+        tone="sky"
+      />
+      <StatCard
+        label="پشتیبان‌گردی جست‌وجو"
+        value={percent(metrics.search.fallback_rate)}
+        hint={creditsHint}
+        tone={metrics.search.fallback_rate && metrics.search.fallback_rate > 0.3 ? "amber" : "violet"}
+      />
+      <StatCard
+        label="مصرف مدل زبانی"
+        value={faNumber(metrics.llm.total_tokens)}
+        hint={`${faNumber(metrics.llm.calls)} فراخوانی (توکن ورودی/خروجی)`}
+        tone="amber"
+      />
+      <StatCard
+        label="توکن خروجی"
+        value={faNumber(metrics.llm.output_tokens)}
+        hint={`ورودی: ${faNumber(metrics.llm.input_tokens)} توکن`}
+        tone="neutral"
+      />
+    </div>
+  );
+}
+
+function ToolTimeline({ tools }: { tools: ToolLogSummary }) {  const recent = tools?.recent ?? [];
   const summary = tools?.summary ?? [];
   return (
     <SectionCard

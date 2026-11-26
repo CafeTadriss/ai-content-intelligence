@@ -151,7 +151,11 @@ class SourceDiscoveryService:
 
     def _resolve_search(self) -> Any:
         if self._search is None:
-            self._search = build_search_provider(self.settings)
+            # Phase 9: the per-run search budget is runtime-editable.
+            from app.services.runtime_settings import RuntimeSettingsService
+
+            budget = RuntimeSettingsService(self.db).get("search_max_credits_per_run")
+            self._search = build_search_provider(self.settings, max_credits=budget)
         return self._search
 
     def _resolve_feed_reader(self) -> Any:

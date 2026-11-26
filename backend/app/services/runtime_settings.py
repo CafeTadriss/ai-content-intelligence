@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.domain.rules import (
     APPROVAL_TARGET_ACADEMIC,
     APPROVAL_TARGET_AI,
@@ -21,6 +22,19 @@ from app.domain.rules import (
 from app.models.catalog import Category
 
 logger = logging.getLogger(__name__)
+
+
+def _deployment_default(setting_name: str, fallback: int) -> int:
+    """Seed a runtime default from the deployment's env-derived settings.
+
+    Reading happens once at import time; if settings are unavailable for any
+    reason the shipped fallback wins, so imports never fail.
+    """
+    try:
+        return int(getattr(get_settings(), setting_name, fallback))
+    except Exception:
+        return fallback
+
 
 DEFAULT_LIMITS: dict[str, int] = {
     "discovery_target_ai": DISCOVERY_TARGET_AI,
@@ -43,6 +57,11 @@ DEFAULT_LIMITS: dict[str, int] = {
     "content_processes": 2,
     # Phase 5: gap-closing supplementary searches per research run (0 = off).
     "research_max_supplementary_queries": RESEARCH_MAX_SUPPLEMENTARY_QUERIES,
+    # Phase 9: search budget (0 = search disabled) and cache TTL join the
+    # runtime-editable set. The deployment's env value seeds the default so
+    # behavior is unchanged until an admin overrides it at runtime.
+    "search_max_credits_per_run": _deployment_default("search_max_credits_per_run", 20),
+    "source_cache_ttl_days": _deployment_default("source_cache_ttl_days", 30),
 }
 
 LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
@@ -63,6 +82,8 @@ LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
     "discovery_processes": (1, 8),
     "content_processes": (1, 8),
     "research_max_supplementary_queries": (0, 20),
+    "search_max_credits_per_run": (0, 500),
+    "source_cache_ttl_days": (1, 365),
 }
 
 
@@ -90,8 +111,11 @@ class RuntimeSettingsService:
         from app.models.settings import RuntimeSetting
 
         for key, value in values.items():
+            # Phase 9: unknown keys are rejected, never silently skipped —
+            # the API schema is generated from LIMIT_BOUNDS, and this is the
+            # second line of defense for direct service callers.
             if key not in DEFAULT_LIMITS:
-                continue
+                raise ValueError(f"Unknown runtime limit: {key}")
             low, high = LIMIT_BOUNDS[key]
             if not isinstance(value, int) or not (low <= value <= high):
                 raise ValueError(f"{key} must be an integer between {low} and {high}")

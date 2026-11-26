@@ -403,7 +403,9 @@ def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
         db.commit()
 
         settings = get_settings()
-        provider = build_search_provider(settings)
+        provider = build_search_provider(
+            settings, max_credits=RuntimeSettingsService(db).get("search_max_credits_per_run")
+        )
         try:
             DiscoveryService(db, provider, settings=settings).execute(workflow)
         except WorkflowCancelled:
@@ -463,7 +465,9 @@ def execute_research_workflow(workflow_id: uuid.UUID) -> None:
         settings = get_settings()
         force = bool((workflow.extra_metadata or {}).get("force"))
         try:
-            provider = build_search_provider(settings)
+            provider = build_search_provider(
+                settings, max_credits=RuntimeSettingsService(db).get("search_max_credits_per_run")
+            )
             llm_provider = build_llm_provider(settings)
             service = ResearchService(
                 db,

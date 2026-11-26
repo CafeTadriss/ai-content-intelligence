@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
 from app.models.discovery import DiscoveryCycle, Topic
 from app.models.enums import WorkflowStatus, WorkflowType
 from app.models.research import ResearchRun, ResearchSource
+from app.models.tools import ToolExecution
 from app.models.workflow import WorkflowRun
 
 AGENT_INFO: dict[str, dict[str, str]] = {
@@ -83,6 +84,9 @@ class TraceEntry:
     inputs: list[dict[str, str]] = field(default_factory=list)
     outputs: list[dict[str, str]] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # Phase 9: real per-tool records from the structured ``tool_executions``
+    # log — calls, errors, durations and retries per (tool, provider).
+    tool_executions: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -100,6 +104,7 @@ class TraceEntry:
             "inputs": self.inputs,
             "outputs": self.outputs,
             "tool_calls": self.tool_calls,
+            "tool_executions": self.tool_executions,
             "error": self.error,
         }
 
@@ -126,6 +131,41 @@ def _tool(name: str, detail: str, *, status: str = "ok", count: int | None = Non
     return payload
 
 
+def _execution_tool(
+    name: str,
+    provider: str | None,
+    *,
+    calls: int,
+    errors: int,
+    avg_ms: float,
+    max_ms: float,
+    retries: int,
+    providers: int | None = None,
+) -> dict[str, Any]:
+    """A real tool-execution roll-up entry (Phase 9)."""
+    if errors and errors >= calls:
+        status = "error"
+    elif errors:
+        status = "degraded"
+    else:
+        status = "ok"
+    payload: dict[str, Any] = {
+        "name": name,
+        "label": _TOOL_LABELS.get(name, name),
+        "provider": provider,
+        "detail": provider or "—",
+        "status": status,
+        "count": calls,
+        "errors": errors,
+        "avg_duration_ms": round(avg_ms, 1),
+        "max_duration_ms": round(max_ms, 1),
+        "retries": retries,
+    }
+    if providers is not None:
+        payload["providers"] = providers
+    return payload
+
+
 def _duration(started_at: datetime | None, completed_at: datetime | None) -> float | None:
     if started_at is None:
         return None
@@ -145,18 +185,23 @@ class PipelineTraceService:
             raise NotFoundError("Discovery cycle not found")
 
         workflows = self._latest_workflows(cycle_id)
+        # Phase 9: real per-tool execution records keyed by workflow id, so
+        # every stage entry shows what its tools actually did.
+        executions = self._tool_executions_by_stage([workflow.id for workflow in workflows.values()])
         entries: list[TraceEntry] = []
         for stage in STAGE_ORDER:
             workflow = workflows.get(stage)
             if workflow is None:
                 continue
-            entries.append(self._entry_for(cycle, workflow))
+            entries.append(self._entry_for(cycle, workflow, executions.get(workflow.id, [])))
 
         active = self._active_agent(workflows)
         return {
             "cycle_id": cycle.id,
             "active_agent": active,
             "entries": [entry.as_dict() for entry in entries],
+            # Phase 9: cycle-wide per-tool roll-up with durations and errors.
+            "tool_summary": self._tool_summary(cycle_id),
             "generated_at": datetime.now(UTC),
         }
 
@@ -197,7 +242,12 @@ class PipelineTraceService:
             "current_step": (candidate.extra_metadata or {}).get("current_keyword"),
         }
 
-    def _entry_for(self, cycle: DiscoveryCycle, workflow: WorkflowRun) -> TraceEntry:
+    def _entry_for(
+        self,
+        cycle: DiscoveryCycle,
+        workflow: WorkflowRun,
+        tool_executions: list[dict[str, Any]] | None = None,
+    ) -> TraceEntry:
         info = AGENT_INFO.get(workflow.workflow_type, {})
         metadata = workflow.extra_metadata or {}
         builder = {
@@ -226,8 +276,89 @@ class PipelineTraceService:
             inputs=inputs,
             outputs=outputs,
             tool_calls=tool_calls,
+            tool_executions=tool_executions or [],
             error=workflow.error_message,
         )
+
+    # ------------------------------------------------- tool-execution records
+
+    def _tool_executions_by_stage(self, workflow_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Real per-tool records grouped by the workflow that executed them.
+
+        Read-only aggregation over ``tool_executions``: per (tool, provider)
+        call counts, error counts, durations and retries.
+        """
+        if not workflow_ids:
+            return {}
+        errors = func.sum(case((ToolExecution.status != "success", 1), else_=0))
+        rows = self.db.execute(
+            select(
+                ToolExecution.workflow_run_id,
+                ToolExecution.tool,
+                ToolExecution.provider,
+                func.count(ToolExecution.id).label("calls"),
+                func.coalesce(errors, 0).label("errors"),
+                func.coalesce(func.avg(ToolExecution.duration_ms), 0.0).label("avg_ms"),
+                func.coalesce(func.max(ToolExecution.duration_ms), 0.0).label("max_ms"),
+                func.coalesce(func.sum(ToolExecution.retries), 0).label("retries"),
+            )
+            .where(ToolExecution.workflow_run_id.in_(workflow_ids))
+            .group_by(ToolExecution.workflow_run_id, ToolExecution.tool, ToolExecution.provider)
+            .order_by(ToolExecution.tool)
+        ).all()
+        grouped: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for workflow_id, tool, provider, calls, errors_count, avg_ms, max_ms, retries in rows:
+            grouped.setdefault(workflow_id, []).append(
+                _execution_tool(
+                    tool,
+                    provider,
+                    calls=int(calls),
+                    errors=int(errors_count or 0),
+                    avg_ms=float(avg_ms or 0.0),
+                    max_ms=float(max_ms or 0.0),
+                    retries=int(retries or 0),
+                )
+            )
+        return grouped
+
+    def _tool_summary(self, cycle_id: uuid.UUID) -> dict[str, Any]:
+        """Cycle-wide per-tool roll-up for the monitoring dashboard."""
+        errors = func.sum(case((ToolExecution.status != "success", 1), else_=0))
+        rows = self.db.execute(
+            select(
+                ToolExecution.tool,
+                func.count(ToolExecution.id).label("calls"),
+                func.coalesce(errors, 0).label("errors"),
+                func.coalesce(func.avg(ToolExecution.duration_ms), 0.0).label("avg_ms"),
+                func.coalesce(func.max(ToolExecution.duration_ms), 0.0).label("max_ms"),
+                func.coalesce(func.sum(ToolExecution.retries), 0).label("retries"),
+                func.count(func.distinct(ToolExecution.provider)).label("providers"),
+            )
+            .where(ToolExecution.discovery_cycle_id == cycle_id)
+            .group_by(ToolExecution.tool)
+            .order_by(ToolExecution.tool)
+        ).all()
+        tools = [
+            _execution_tool(
+                tool,
+                None,
+                calls=int(calls),
+                errors=int(errors_count or 0),
+                avg_ms=float(avg_ms or 0.0),
+                max_ms=float(max_ms or 0.0),
+                retries=int(retries or 0),
+                providers=int(providers or 0),
+            )
+            for tool, calls, errors_count, avg_ms, max_ms, retries, providers in rows
+        ]
+        total_calls = sum(tool["count"] for tool in tools)
+        total_errors = sum(tool["errors"] for tool in tools)
+        return {
+            "total_calls": total_calls,
+            "total_errors": total_errors,
+            "error_rate": round(total_errors / total_calls, 4) if total_calls else None,
+            "tools": tools,
+        }
 
     def _discovery_trace(
         self,
