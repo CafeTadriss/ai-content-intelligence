@@ -1176,6 +1176,28 @@ export interface TelegramMessageRead {
   sent_at: string;
 }
 
+export interface PublishingOverview {
+  totals: Record<string, number>;
+  telegram_by_status: Record<string, number>;
+  blog_by_status: Record<string, number>;
+  policies: PublishingPolicy[];
+  telegram_jobs: PublishingJob[];
+  blog_articles: BlogPublishingArticle[];
+}
+
+export interface BlogPublishingArticle {
+  id: string;
+  title: string;
+  slug: string;
+  status: string;
+  scheduled_at: string | null;
+  published_at: string | null;
+  published_by: string | null;
+  category_id: string;
+  category_slug: string;
+  updated_at: string;
+}
+
 export interface PublishingJob {
   id: string;
   content_item_id: string;

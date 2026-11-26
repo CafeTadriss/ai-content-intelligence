@@ -149,6 +149,32 @@ class JobList(BaseModel):
     total: int
 
 
+class BlogPublishingArticleRead(BaseModel):
+    """Blog article as shown on the consolidated publishing page."""
+
+    id: uuid.UUID
+    title: str
+    slug: str
+    status: str
+    scheduled_at: datetime | None
+    published_at: datetime | None
+    published_by: str | None
+    category_id: uuid.UUID
+    category_slug: str
+    updated_at: datetime
+
+
+class PublishingOverviewRead(BaseModel):
+    """Phase 8: one aggregated view over Telegram + Blog publishing."""
+
+    totals: dict[str, int]
+    telegram_by_status: dict[str, int]
+    blog_by_status: dict[str, int]
+    policies: list[PolicyRead]
+    telegram_jobs: list[JobRead]
+    blog_articles: list[BlogPublishingArticleRead]
+
+
 # ------------------------------------------------------------------ helpers
 
 
@@ -282,6 +308,43 @@ def upsert_policy(
     category = service.db.get(Category, category_id)
     assert category is not None
     return _policy_read(policy, category, configured=True)
+
+
+@router.get("/publishing/overview", response_model=PublishingOverviewRead)
+def publishing_overview(service: ServiceDep, scope: ScopeDep) -> PublishingOverviewRead:
+    """Phase 8: Telegram + Blog publishing in one aggregated read model.
+
+    Read-only over existing tables; the final-approval gates are untouched —
+    the counts show exactly how far each piece has progressed through its
+    channel's approval stages.
+    """
+    from app.services.publishing_overview import PublishingOverviewService
+
+    category_ids = scope.allowed_ids if scope.is_scoped else None
+    data = PublishingOverviewService(service.db).overview(category_ids=category_ids)
+    return PublishingOverviewRead(
+        totals=data["totals"],
+        telegram_by_status=data["telegram_by_status"],
+        blog_by_status=data["blog_by_status"],
+        policies=list_policies(service, scope),
+        telegram_jobs=[_job_read(job) for job in data["telegram_jobs"]],
+        blog_articles=[_blog_article_read(article) for article in data["blog_articles"]],
+    )
+
+
+def _blog_article_read(article) -> BlogPublishingArticleRead:
+    return BlogPublishingArticleRead(
+        id=article.id,
+        title=article.title,
+        slug=article.slug,
+        status=article.status,
+        scheduled_at=article.scheduled_at,
+        published_at=article.published_at,
+        published_by=article.published_by,
+        category_id=article.category_id,
+        category_slug=article.category.slug if article.category else "",
+        updated_at=article.updated_at,
+    )
 
 
 # ------------------------------------------------------------------ preview

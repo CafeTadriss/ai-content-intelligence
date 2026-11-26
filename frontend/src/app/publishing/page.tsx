@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -13,6 +14,7 @@ import {
   LoadingBlock,
   PageHeader,
   SectionCard,
+  StatCard,
 } from "@/components/ui";
 import { apiGet, apiPost, apiPut, errorMessage } from "@/lib/api";
 import { faDate, faNumber } from "@/lib/format";
@@ -21,6 +23,7 @@ import {
   type PublishingJob,
   type PublishingJobDetail,
   type PublishingJobList,
+  type PublishingOverview,
   type PublishingPolicy,
   type PublishingPreview,
 } from "@/lib/types";
@@ -43,6 +46,22 @@ const JOB_TONES: Record<PublishingJob["status"], "neutral" | "amber" | "sky" | "
   sent: "green",
   failed: "red",
   cancelled: "neutral",
+};
+
+const BLOG_STATUS_LABELS: Record<string, string> = {
+  draft: "پیش‌نویس",
+  in_review: "در بازبینی",
+  approved: "تأییدشده",
+  scheduled: "زمان‌بندی‌شده",
+  published: "منتشرشده",
+};
+
+const BLOG_STATUS_TONES: Record<string, "neutral" | "amber" | "sky" | "green" | "violet"> = {
+  draft: "neutral",
+  in_review: "amber",
+  approved: "sky",
+  scheduled: "violet",
+  published: "green",
 };
 
 export default function PublishingPage() {
@@ -70,12 +89,17 @@ export default function PublishingPage() {
   const detail = useResource<PublishingJobDetail | null>(`publishing:job:${selectedJob}`, () =>
     selectedJob ? apiGet<PublishingJobDetail>(`/publishing/jobs/${selectedJob}`) : Promise.resolve(null),
   );
+  // Phase 8: one aggregated read model over Telegram + Blog.
+  const overview = useResource<PublishingOverview>("publishing:overview", () =>
+    apiGet<PublishingOverview>("/publishing/overview"),
+  );
 
   function reloadAll() {
     policies.reload();
     candidates.reload();
     jobs.reload();
     detail.reload();
+    overview.reload();
   }
 
   async function run(key: string, action: () => Promise<void>, done: string) {
@@ -136,8 +160,8 @@ export default function PublishingPage() {
     <>
       <PageHeader
         eyebrow="انتشار"
-        title="انتشار در تلگرام"
-        subtitle="سیاست انتشار هر دسته را تعیین کنید، محتوای تأییدشده را پیش‌نمایش و در صف ارسال قرار دهید؛ هر ارسال با شناسه پیام ثبت می‌شود."
+        title="مدیریت انتشار تلگرام و بلاگ"
+        subtitle="سیاست انتشار هر دسته را تعیین کنید، محتوای تأییدشده را پیش‌نمایش و در صف ارسال قرار دهید؛ هر ارسال با شناسه پیام ثبت می‌شود. وضعیت بلاگ هم در همین صفحه است."
         actions={
           canManage ? (
             <div className="button-row">
@@ -148,6 +172,90 @@ export default function PublishingPage() {
           ) : null
         }
       />
+
+      {overview.data ? (
+        <div className="stat-grid stat-grid-5">
+          <StatCard
+            label="کارهای تلگرام"
+            value={overview.data.totals.telegram_jobs ?? 0}
+            hint={`${faNumber(overview.data.totals.telegram_open ?? 0)} در صف`}
+            tone="sky"
+          />
+          <StatCard
+            label="ارسال‌شده"
+            value={overview.data.totals.telegram_sent ?? 0}
+            hint={`${faNumber(overview.data.totals.telegram_failed ?? 0)} ناموفق`}
+            tone="green"
+          />
+          <StatCard
+            label="تلاش‌ها"
+            value={overview.data.totals.attempts ?? 0}
+            hint="مجموع تلاش‌های ارسال"
+            tone="amber"
+          />
+          <StatCard
+            label="مقالات بلاگ"
+            value={overview.data.totals.blog_articles ?? 0}
+            hint={`${faNumber(overview.data.totals.blog_open ?? 0)} در جریان`}
+            tone="violet"
+          />
+          <StatCard
+            label="منتشرشده در بلاگ"
+            value={overview.data.totals.blog_published ?? 0}
+            hint="پس از تأیید نهایی"
+            tone="green"
+          />
+        </div>
+      ) : null}
+
+      {overview.data && overview.data.blog_articles.length > 0 ? (
+        <SectionCard
+          title="مقالات بلاگ"
+          description="همان جریان تأیید بلاگ؛ ویرایش و انتشار در استودیو بلاگ انجام می‌شود."
+          action={
+            <Link className="button button-small button-ghost" href="/blog/studio">
+              استودیو بلاگ
+            </Link>
+          }
+        >
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>عنوان</th>
+                  <th>دسته</th>
+                  <th>وضعیت</th>
+                  <th>زمان انتشار</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {overview.data.blog_articles.map((article) => (
+                  <tr key={article.id}>
+                    <td>
+                      <Link className="table-link" href={`/blog/${article.slug}`}>
+                        {article.title}
+                      </Link>
+                    </td>
+                    <td className="small">{article.category_slug}</td>
+                    <td>
+                      <Badge tone={BLOG_STATUS_TONES[article.status] ?? "neutral"}>
+                        {BLOG_STATUS_LABELS[article.status] ?? article.status}
+                      </Badge>
+                    </td>
+                    <td className="small">{article.published_at ? faDate(article.published_at) : "—"}</td>
+                    <td>
+                      <Link className="button button-small button-ghost" href={`/blog/studio/${article.id}`}>
+                        استودیو
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      ) : null}
 
       {!canManage ? (
         <InlineAlert tone="info" title="دسترسی فقط‌خواندنی">

@@ -1076,7 +1076,7 @@ overview endpoint.
 | 5 — Smart progressive research | DONE | 2026-11-25 | `ResearchPlanner` + gap analysis + bounded supplementary round (runtime-capped, reason-recorded), cache/fresh counters, plan & gaps endpoints, research-tab plan/gaps UI; **468 passed**; typecheck+build green |
 | 6 — Policy orchestration + parallel generation | DONE | 2026-11-26 | `automation_policies` (migration `d9e0f1a2b3c4`), `GET/PUT /automation-policies`, auto-advance selections→generation (readiness-gated), auto-QC after generation, parallel generation sized by `content_processes` with per-item isolation; **484 passed** in 231s; ruff clean; typecheck+build green; live stack verified (GET/PUT 200, plan/gaps 200, migration applied) |
 | 7 — Image workflow A + B admin | DONE | 2026-11-26 | `image_provider_configs` + `is_default`/`models`/`last_tested_at` (migration `e0f1a2b3c4d5`), admin CRUD + DELETE + set-default + connection test + model list (keys stay env-var names, `key_configured` boolean only), default→active→env resolution order, admin «تصاویر» tab; **492 passed** in 381s; ruff clean; typecheck+build green |
-| 8 — Content types & publishing consolidation | NOT_STARTED | — | — |
+| 8 — Content types & publishing consolidation | DONE | 2026-11-26 | Channels verified (only 4 in `ContentChannel`), `GET /publishing/overview` (read model over existing tables: Telegram jobs + blog articles + policies + attempt totals, category-scoped), publishing page retitled «مدیریت انتشار تلگرام و بلاگ» with overview strip + blog-articles table; **495 passed** in 213s; ruff clean; typecheck+build green |
 | 9 — Settings completeness & observability | NOT_STARTED | — | — |
 | 10 — Hardening, docs, full verification | NOT_STARTED | — | — |
 
@@ -1324,3 +1324,31 @@ executions` 200 with paging shape; `/tools/health` 8/8 `ok`; monitoring
   provenance. `test_phase1_visual.py` key-set assertion extended with the
   four new safe fields. Full suite **492 passed in 381.00s**; ruff clean;
   frontend typecheck + build green.
+
+### Phase 8 record (2026-11-26)
+
+* Channel types: `ContentChannel` already contains exactly the four mandated
+  content types (telegram, instagram_reels, blog, youtube) and nothing else —
+  verified, no change needed.
+* Overview: `app/services/publishing_overview.py::PublishingOverviewService`
+  — a read model over existing tables (no migration): Telegram job status
+  counts + latest jobs, blog article status counts (`draft`/`in_review`/
+  `approved`/`scheduled`/`published`) + latest articles, attempt totals,
+  `telegram_open`/`blog_open` roll-ups. Category scoping honored everywhere
+  (jobs via ContentItem→Topic→category, articles via category_id).
+* API: `GET /publishing/overview` returns totals + both status maps + the
+  per-category policies + `telegram_jobs` + `blog_articles` in one response
+  so the publishing page renders from a single request. Read-only: the
+  final-approval gate (item review → enqueue; article review → publish) and
+  job idempotency are untouched.
+* Frontend: the publishing page is retitled «مدیریت انتشار تلگرام و بلاگ»
+  with a 5-card overview strip (Telegram queue/sent/attempts, blog
+  in-flight/published) and a «مقالات بلاگ» table (status badges in Persian,
+  published date, links to the public post and the blog studio). The blog
+  studio links stay intact.
+* Tests: `tests/test_publishing_overview.py` (3) — aggregation with a sent
+  job and two articles (1:1 article↔item enforced in the fixture design),
+  academic-scoped manager sees only their category while the admin sees all,
+  overview is read-only and the enqueue gate still 404s unreviewed items.
+  Existing `test_phase6_telegram.py`, `test_phase5_blog.py` green. Full
+  suite **495 passed in 213.58s**; ruff clean; typecheck + build green.
