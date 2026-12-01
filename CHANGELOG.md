@@ -9,6 +9,39 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-12-01 — unified UI/UX integration)
+
+- **Multi-source input submissions**: `InputSubmission` +
+  `InputSubmissionItem` models, additive migration
+  `f2a3b4c5d6e7_input_submissions`, `InputSubmissionService`, and endpoints
+  `POST/GET /inputs/submissions`, `GET /inputs/submissions/{id}`,
+  `POST /inputs/submissions/{id}/retry-failed`. Web/YouTube/text/batch/PDF
+  ingestion accepts an optional `submission_id`. Each source keeps its own
+  status; partial failure never discards successes.
+- **Public blog covers**: `cover_url` on `BlogArticlePublic` and
+  `GET /public/blog/{slug}/cover`, served only while the article is PUBLISHED.
+  Blog cards/article pages render covers and expose Open Graph/Twitter images.
+- **Real-data UI**: re-themed design tokens (saffron/teal/charcoal), grouped
+  sidebar, new header, real dashboard (KPIs, pipeline, channels, AI/academic
+  comparison, attention, activity), multi-source composer, and new pages for
+  opportunities, content library, research, visual studio, editorial QC, and
+  user management.
+- **Shared user administration** component used by both `/admin` and `/users`.
+- **Docs**: `docs/integration/*` audit, feature matrix, gap analysis, ADRs, API
+  contracts, migration plan, test report, security review, deployment guide,
+  implementation status, user/developer guides, and versioning policy.
+
+### Changed (2026-12-01 — unified UI/UX integration)
+
+- Login screen uses the new split layout and design tokens.
+- `lucide-react@^0.546.0` added for the approved icon language.
+- No runtime mock data remains in the product UI.
+
+### Fixed (2026-12-01 — unified UI/UX integration)
+
+- Public blog cover URLs resolve against the browser-facing API origin instead
+  of the frontend origin (fixes broken images and OG metadata).
+
 ### Added (2026-11-24 — Phase 7: observability)
 
 - **OpenTelemetry module** (`app/telemetry.py`): idempotent SDK setup, off by
