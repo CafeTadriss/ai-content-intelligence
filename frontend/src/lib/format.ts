@@ -168,6 +168,29 @@ export function workflowTypeLabel(value: string | null | undefined): string {
   return WORKFLOW_TYPE_LABELS[value] ?? value;
 }
 
+export const SUBMISSION_STATUS_LABELS: Record<string, string> = {
+  empty: "بدون مورد",
+  processing: "در حال پردازش",
+  partial: "پردازش ناقص",
+  failed: "ناموفق",
+  completed: "تکمیل‌شده",
+};
+
+export function submissionStatusTone(value: string): Tone {
+  switch (value) {
+    case "completed":
+      return "green";
+    case "partial":
+      return "amber";
+    case "failed":
+      return "red";
+    case "processing":
+      return "sky";
+    default:
+      return "neutral";
+  }
+}
+
 export const SOURCE_TYPE_LABELS: Record<string, string> = {
   web: "صفحه وب",
   youtube: "یوتیوب",

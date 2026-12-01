@@ -3,6 +3,28 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
+import {
+  Activity,
+  Compass,
+  FileSearch,
+  GraduationCap,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Library,
+  PanelRightClose,
+  PanelRightOpen,
+  PenTool,
+  RefreshCw,
+  Rss,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Tags,
+  Upload,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 
 import { useAuth } from "@/components/auth-provider";
 import { useShell } from "@/components/shell-provider";
@@ -12,7 +34,8 @@ import { roleLabel, roleTone } from "@/lib/auth";
 interface NavLink {
   href: string;
   label: string;
-  icon: string;
+  icon: LucideIcon;
+  requires?: "editor" | "reviewer" | "admin";
 }
 
 interface NavGroup {
@@ -20,78 +43,90 @@ interface NavGroup {
   links: NavLink[];
 }
 
-const BASE_GROUPS: NavGroup[] = [
+const GROUPS: NavGroup[] = [
   {
-    title: "نمای کلی",
-    links: [{ href: "/", label: "داشبورد هفتگی", icon: "◈" }],
-  },
-  {
-    title: "چرخه محتوا",
+    title: "فضای کاری",
     links: [
-      { href: "/cycles", label: "چرخه‌های محتوا", icon: "◷" },
-      { href: "/sources", label: "منابع", icon: "⤓" },
+      { href: "/", label: "داشبورد", icon: LayoutDashboard },
+      { href: "/cycles", label: "چرخه‌های محتوا", icon: RefreshCw },
+      { href: "/discovery", label: "کشف موضوعات", icon: Compass },
+      { href: "/sources", label: "منابع ورودی", icon: Rss },
+      { href: "/opportunities", label: "فرصت‌های محتوا", icon: Sparkles },
+      { href: "/inputs", label: "ورودی دستی چندمنبعی", icon: Upload, requires: "editor" },
     ],
   },
   {
-    title: "میز کار دسته‌ها",
-    links: [{ href: "/manage", label: "دسته‌بندی‌های من", icon: "◫" }],
+    title: "مدیریت محتوا",
+    links: [
+      { href: "/library", label: "کتابخانه محتوا", icon: Library },
+      { href: "/research", label: "پژوهش‌ها", icon: FileSearch },
+      { href: "/visual-studio", label: "استودیو تصاویر", icon: ImageIcon },
+      { href: "/editorial-qc", label: "بازبینی و کنترل کیفیت", icon: ShieldCheck, requires: "reviewer" },
+    ],
   },
   {
-    title: "مدیریت داده",
+    title: "انتشار",
     links: [
-      { href: "/categories", label: "دسته‌بندی‌ها", icon: "▦" },
-      { href: "/keywords", label: "کلیدواژه‌ها", icon: "⌘" },
-      { href: "/courses", label: "کاتالوگ دوره‌ها", icon: "▤" },
+      { href: "/publishing", label: "مدیریت انتشار", icon: Send },
+      { href: "/blog/studio", label: "استودیو بلاگ", icon: PenTool, requires: "editor" },
+      { href: "/blog", label: "بلاگ عمومی", icon: Rss },
     ],
   },
   {
     title: "تنظیمات",
-    links: [{ href: "/writer-config", label: "تنظیمات", icon: "⚙" }],
+    links: [
+      { href: "/categories", label: "دسته‌ها و کلیدواژه‌ها", icon: Tags, requires: "editor" },
+      { href: "/courses", label: "کاتالوگ دوره‌ها", icon: GraduationCap },
+      { href: "/writer-config", label: "تنظیمات نویسندگان", icon: PenTool },
+      { href: "/users", label: "مدیریت کاربران", icon: Users, requires: "admin" },
+      { href: "/manage", label: "فضای کاری دسته‌ها", icon: Activity },
+    ],
   },
 ];
 
+const ADMIN_GROUP: NavGroup = {
+  title: "مدیریت سیستم",
+  links: [{ href: "/admin", label: "داشبورد مدیریت", icon: Activity }],
+};
+
+function isAllowed(link: NavLink, role: string, isAdmin: boolean): boolean {
+  if (!link.requires) return true;
+  if (isAdmin) return true;
+  if (link.requires === "admin") return false;
+  if (link.requires === "editor") return role === "editor" || role === "reviewer";
+  return role === "reviewer" || role === "editor";
+}
+
 export function Sidebar() {
   const pathname = usePathname();
-  const { user, authEnabled, logout } = useAuth();
-  const { theme, toggleTheme, collapsed, toggleCollapsed, mobileOpen, closeMobile } = useShell();
+  const { user, authEnabled } = useAuth();
+  const { collapsed, toggleCollapsed, mobileOpen, closeMobile } = useShell();
 
   useEffect(() => {
     closeMobile();
   }, [pathname, closeMobile]);
 
-  const groups: NavGroup[] = BASE_GROUPS.map((group) => ({
+  const role = user?.role ?? "viewer";
+  const isAdmin = Boolean(user?.is_admin);
+  const groups = GROUPS.map((group) => ({
     ...group,
-    links: [...group.links],
-  }));
-
-  const blogLinks: NavLink[] = [{ href: "/blog", label: "بلاگ عمومی", icon: "▣" }];
-  if (!authEnabled || (user && ["admin", "editor", "reviewer"].includes(user.role))) {
-    blogLinks.push({ href: "/blog/studio", label: "استودیو بلاگ", icon: "✒" });
-  }
-  groups.push({ title: "بلاگ", links: blogLinks });
-
-  // Publishing is visible to every authenticated user; mutations stay admin-only
-  // and the page renders a read-only view for content managers.
-  groups.push({
-    title: "انتشار",
-    links: [{ href: "/publishing", label: "مدیریت انتشار تلگرام و بلاگ", icon: "➤" }],
-  });
-
-  if (user?.is_admin) {
-    groups.unshift({
-      title: "مدیریت سیستم",
-      links: [{ href: "/admin", label: "داشبورد مدیر ارشد", icon: "◆" }],
-    });
-  }
+    links: group.links.filter((link) => isAllowed(link, role, isAdmin)),
+  })).filter((group) => group.links.length > 0);
+  if (isAdmin) groups.push(ADMIN_GROUP);
 
   return (
-    <aside className={`sidebar${collapsed ? " is-collapsed" : ""}${mobileOpen ? " is-mobile-open" : ""}`}>
+    <aside
+      className={`sidebar${collapsed ? " is-collapsed" : ""}${mobileOpen ? " is-mobile-open" : ""}`}
+      aria-label="ناوبری اصلی"
+    >
       <div className="sidebar-brand-row">
         <Link href="/" className="brand" onClick={closeMobile}>
-          <span className="brand-mark">ک</span>
+          <span className="brand-mark" aria-hidden="true">
+            ک
+          </span>
           <span className="brand-copy">
-            <strong>کافه‌تدریس</strong>
-            <small>کارخانه محتوای هوشمند</small>
+            <strong>CaféTadris</strong>
+            <small>هوش محتوا · Content Intelligence</small>
           </span>
         </Link>
         <button
@@ -101,7 +136,7 @@ export function Sidebar() {
           aria-label={collapsed ? "باز کردن نوار کناری" : "جمع کردن نوار کناری"}
           title={collapsed ? "باز کردن نوار کناری" : "جمع کردن نوار کناری"}
         >
-          <span aria-hidden="true">{collapsed ? "⇤" : "⇥"}</span>
+          {collapsed ? <PanelRightOpen size={17} aria-hidden="true" /> : <PanelRightClose size={17} aria-hidden="true" />}
         </button>
         <button
           type="button"
@@ -110,7 +145,7 @@ export function Sidebar() {
           aria-label="بستن منو"
           title="بستن منو"
         >
-          <span aria-hidden="true">×</span>
+          <X size={18} aria-hidden="true" />
         </button>
       </div>
 
@@ -119,6 +154,7 @@ export function Sidebar() {
           <div className="nav-group" key={group.title}>
             <p className="nav-title">{group.title}</p>
             {group.links.map((link) => {
+              const Icon = link.icon;
               const active =
                 link.href === "/"
                   ? pathname === "/"
@@ -133,7 +169,7 @@ export function Sidebar() {
                   onClick={closeMobile}
                 >
                   <span className="nav-icon" aria-hidden="true">
-                    {link.icon}
+                    <Icon size={17} strokeWidth={1.9} />
                   </span>
                   <span className="nav-label">{link.label}</span>
                 </Link>
@@ -144,43 +180,33 @@ export function Sidebar() {
       </nav>
 
       <div className="sidebar-foot">
-        <div className="sidebar-foot-actions">
-          <button
-            type="button"
-            className="icon-button theme-toggle"
-            onClick={toggleTheme}
-            aria-label={theme === "dark" ? "تغییر به حالت روشن" : "تغییر به حالت تیره"}
-            title={theme === "dark" ? "حالت روشن" : "حالت تیره"}
-          >
-            <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
-            <span className="theme-label">{theme === "dark" ? "حالت روشن" : "حالت تیره"}</span>
-          </button>
-        </div>
         {user ? (
-          <div className="sidebar-user">
-            <div className="sidebar-user-copy">
-              <strong>{user.full_name || user.username}</strong>
-              <span className="muted small" dir="ltr">@{user.username}</span>
+          <>
+            <div className="sidebar-user">
+              <div className="sidebar-user-copy">
+                <strong>{user.full_name || user.username}</strong>
+                <span className="muted small" dir="ltr">
+                  @{user.username}
+                </span>
+              </div>
+              <Badge tone={roleTone(user.role)}>{roleLabel(user.role)}</Badge>
+              {user.category_ids && !user.is_admin ? (
+                <p className="muted small sidebar-user-scope">
+                  {user.category_ids.length > 0
+                    ? `${user.category_ids.length} دسته تحت مدیریت`
+                    : "بدون دسته تخصیص‌یافته"}
+                </p>
+              ) : null}
             </div>
-            <Badge tone={roleTone(user.role)}>{roleLabel(user.role)}</Badge>
-            {user.category_ids && !user.is_admin ? (
-              <p className="muted small sidebar-user-scope">
-                {user.category_ids.length > 0
-                  ? `${user.category_ids.length} دسته تحت مدیریت`
-                  : "بدون دسته تخصیص‌یافته"}
-              </p>
-            ) : null}
-            <button type="button" className="button button-ghost button-small sidebar-logout" onClick={logout}>
-              <span aria-hidden="true">⎋</span>
-              <span className="logout-label">خروج</span>
-            </button>
-          </div>
+            <div className="sidebar-connection">
+              <span className="live-dot" aria-hidden="true" />
+              <span>اتصال به سرور برقرار است</span>
+            </div>
+          </>
         ) : (
-          <div className="sidebar-user">
-            <span className="live-dot" />
-            <span className="muted small">
-              {authEnabled ? "نشست نامعتبر" : "حالت توسعه (بدون احراز هویت)"}
-            </span>
+          <div className="sidebar-connection">
+            <span className="live-dot" aria-hidden="true" />
+            <span>{authEnabled ? "نشست نامعتبر" : "حالت توسعه (بدون احراز هویت)"}</span>
           </div>
         )}
       </div>

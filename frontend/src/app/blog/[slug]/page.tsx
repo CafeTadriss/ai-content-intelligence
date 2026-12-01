@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { BlogShell } from "@/components/blog-shell";
-import { publicGet } from "@/lib/blog";
+import { publicAssetUrl, publicGet } from "@/lib/blog";
 import { faDate } from "@/lib/format";
 import type { BlogArticlePublic } from "@/lib/types";
 
@@ -22,6 +22,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return { title: "مقاله پیدا نشد | بلاگ کافه‌تدریس" };
   }
   const description = article.meta_description ?? article.excerpt ?? undefined;
+  const cover = publicAssetUrl(article.cover_url);
   return {
     title: `${article.title} | بلاگ کافه‌تدریس`,
     description,
@@ -31,6 +32,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       type: "article",
       publishedTime: article.published_at ?? undefined,
       locale: "fa_IR",
+      images: cover ? [{ url: cover }] : undefined,
+    },
+    twitter: {
+      card: cover ? "summary_large_image" : "summary",
+      title: article.title,
+      description,
+      images: cover ? [cover] : undefined,
     },
   };
 }
@@ -60,6 +68,13 @@ export default async function BlogArticlePage({ params }: PageProps) {
             {article.excerpt ? <p className="muted">{article.excerpt}</p> : null}
           </div>
         </header>
+
+        {publicAssetUrl(article.cover_url) ? (
+          <figure className="blog-article-cover">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={publicAssetUrl(article.cover_url) ?? ""} alt="" />
+          </figure>
+        ) : null}
 
         {/* body_html is rendered and sanitized server-side before storage. */}
         <div className="blog-prose" dangerouslySetInnerHTML={{ __html: article.body_html }} />

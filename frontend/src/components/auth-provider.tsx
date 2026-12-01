@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
+import { Header } from "@/components/header";
 import { Sidebar } from "@/components/sidebar";
 import { useShell } from "@/components/shell-provider";
 import { InlineAlert, LoadingBlock } from "@/components/ui";
@@ -189,6 +190,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       ) : null}
       <Sidebar />
       <main className="app-main">
+        <Header />
         <div className="app-content">{children}</div>
       </main>
     </div>

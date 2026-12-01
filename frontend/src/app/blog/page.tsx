@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { BlogShell } from "@/components/blog-shell";
-import { publicGet } from "@/lib/blog";
+import { publicAssetUrl, publicGet } from "@/lib/blog";
 import { faDate, faNumber } from "@/lib/format";
 import type { BlogArticlePublic, BlogCategoryPublic } from "@/lib/types";
 
@@ -106,6 +106,12 @@ export default async function BlogIndexPage({
         <div className="blog-grid">
           {list.map((article) => (
             <article className="blog-card" key={article.id}>
+              {publicAssetUrl(article.cover_url) ? (
+                <Link className="blog-card-cover" href={`/blog/${encodeURIComponent(article.slug)}`} aria-hidden="true" tabIndex={-1}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={publicAssetUrl(article.cover_url) ?? ""} alt="" loading="lazy" />
+                </Link>
+              ) : null}
               <div className="blog-card-meta">
                 <span className="blog-chip">{article.category_name || article.category_slug}</span>
                 <time dateTime={article.published_at ?? undefined}>{faDate(article.published_at)}</time>

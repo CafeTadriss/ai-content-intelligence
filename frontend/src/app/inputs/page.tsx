@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
+import { SubmissionComposer } from "@/components/submission-composer";
 import {
   Badge,
   Card,
@@ -192,12 +193,14 @@ export default function InputsPage() {
   return (
     <>
       <PageHeader
-        title="منابع ورودی"
-        subtitle="افزودن دستی صفحه وب، ویدیوی یوتیوب، متن آزاد و فایل PDF؛ همه ورودی‌ها در یک قرارداد استاندارد ذخیره می‌شوند."
+        title="ورودی دستی چندمنبعی"
+        subtitle="چند منبع را در یک مجموعه ثبت کنید، وضعیت هر مورد را جدا ببینید و موارد ناموفق را دوباره تلاش کنید."
       />
 
+      <SubmissionComposer />
+
       <div className="grid-two">
-        <SectionCard title="ورودی دستی" description="نوع منبع را انتخاب کنید و اطلاعات لازم را وارد کنید.">
+        <SectionCard title="ثبت سریع تک‌منبعی" description="برای افزودن یک منبع بدون ساخت مجموعه.">
           <div className="cycle-tabs" role="tablist" aria-label="نوع ورودی">
             {TABS.map((item, index) => {
               const active = tab === item.key;

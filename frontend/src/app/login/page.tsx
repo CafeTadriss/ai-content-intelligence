@@ -70,56 +70,71 @@ function LoginScreen() {
           <span>{theme === "dark" ? "حالت روشن" : "حالت تیره"}</span>
         </button>
       </div>
-      <form className="auth-card" onSubmit={submit}>
-        <div className="auth-brand">
-          <span className="brand-mark">ک</span>
-          <div>
-            <strong>کافه‌تدریس</strong>
-            <p className="muted small">ورود به کارخانه محتوای هوشمند</p>
+      <div className="auth-layout">
+        <aside className="auth-aside">
+          <p className="eyebrow">CAFÉTADRIS · CONTENT INTELLIGENCE</p>
+          <h1>کارخانه محتوای هوشمند</h1>
+          <p className="auth-aside-lead">
+            از ورودی چندمنبعی تا پژوهش، تولید، بازبینی انسانی و انتشار — یک جریان کاری یکپارچه روی داده واقعی.
+          </p>
+          <ul className="auth-points">
+            <li>کشف موضوع از منابع وب، یوتیوب و PDF</li>
+            <li>پژوهش آکادمیک و تولید چندکاناله</li>
+            <li>کنترل کیفیت و تصمیم تحریریه مستند</li>
+            <li>بلاگ عمومی با SEO و کاور منتشرشده</li>
+          </ul>
+        </aside>
+        <form className="auth-card" onSubmit={submit}>
+          <div className="auth-brand">
+            <span className="brand-mark">ک</span>
+            <div>
+              <strong>کافه‌تدریس</strong>
+              <p className="muted small">ورود به کارخانه محتوای هوشمند</p>
+            </div>
           </div>
-        </div>
 
-        {loading ? <LoadingBlock label="در حال بررسی نشست…" /> : null}
+          {loading ? <LoadingBlock label="در حال بررسی نشست…" /> : null}
 
-        {!loading && !authEnabled ? (
-          <InlineAlert tone="info" title="حالت توسعه">
-            احراز هویت روی سرور غیرفعال است و ورود لازم نیست.{" "}
-            <Link className="text-link" href="/">رفتن به داشبورد</Link>
-          </InlineAlert>
-        ) : null}
+          {!loading && !authEnabled ? (
+            <InlineAlert tone="info" title="حالت توسعه">
+              احراز هویت روی سرور غیرفعال است و ورود لازم نیست.{" "}
+              <Link className="text-link" href="/">رفتن به داشبورد</Link>
+            </InlineAlert>
+          ) : null}
 
-        {error ? <InlineAlert tone="error" title="ورود ناموفق">{error}</InlineAlert> : null}
+          {error ? <InlineAlert tone="error" title="ورود ناموفق">{error}</InlineAlert> : null}
 
-        <Field label="نام کاربری">
-          <input
-            type="text"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="username"
-            placeholder="admin"
-            required
-            dir="ltr"
-          />
-        </Field>
-        <Field label="رمز عبور">
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-            dir="ltr"
-          />
-        </Field>
+          <Field label="نام کاربری">
+            <input
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              placeholder="admin"
+              required
+              dir="ltr"
+            />
+          </Field>
+          <Field label="رمز عبور">
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              required
+              dir="ltr"
+            />
+          </Field>
 
-        <button type="submit" className="button auth-submit" disabled={busy || loading || !authEnabled}>
-          {busy ? "در حال ورود…" : "ورود"}
-        </button>
+          <button type="submit" className="button auth-submit" disabled={busy || loading || !authEnabled}>
+            {busy ? "در حال ورود…" : "ورود"}
+          </button>
 
-        <p className="muted small auth-footnote">
-          حساب کاربری و رمز عبور فقط توسط مدیر ارشد سیستم ساخته و مدیریت می‌شود.
-        </p>
-      </form>
+          <p className="muted small auth-footnote">
+            حساب کاربری و رمز عبور فقط توسط مدیر ارشد سیستم ساخته و مدیریت می‌شود.
+          </p>
+        </form>
+      </div>
     </div>
   );
 }

@@ -768,6 +768,31 @@ export interface InputSourceStats {
   failed: number;
 }
 
+export interface InputSubmissionCounts {
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+}
+
+export interface InputSubmissionSummary {
+  id: string;
+  category_id: string;
+  category_slug: string;
+  category_name: string;
+  label: string | null;
+  note: string | null;
+  created_by: string | null;
+  status: "empty" | "processing" | "partial" | "failed" | "completed" | string;
+  counts: InputSubmissionCounts;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InputSubmissionRead extends InputSubmissionSummary {
+  items: InputContract[];
+}
+
 export interface KeywordProjection {
   id: string;
   keyword: string;
@@ -1134,6 +1159,7 @@ export interface BlogArticlePublic {
   category_name: string;
   published_at: string | null;
   updated_at: string;
+  cover_url: string | null;
 }
 
 export interface BlogArticleAdmin {
