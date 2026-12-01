@@ -33,6 +33,57 @@ from app.models.enums import (
 )
 
 
+class InputSubmission(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A user-initiated batch that groups several input sources.
+
+    One submission can contain any mix of text, web, YouTube and PDF sources.
+    Items are persisted independently (each keeps its own processing status and
+    retry lifecycle) while the submission provides the batch-level audit trail
+    the Manual Input workspace needs. Deleting a submission never deletes the
+    sources; the foreign key is ``SET NULL``.
+    """
+
+    __tablename__ = "input_submissions"
+    __table_args__ = (
+        Index("ix_input_submissions_category_created_at", "category_id", desc("created_at")),
+    )
+
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    label: Mapped[str | None] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    category: Mapped[Category] = relationship()
+
+
+class InputSubmissionItem(Base, UUIDPrimaryKeyMixin):
+    """Membership row linking one submission to one persisted source.
+
+    A source can legitimately appear in more than one submission (a duplicate
+    re-submission), so the relation is explicit instead of a column on the
+    source. ``position`` preserves the order the user composed.
+    """
+
+    __tablename__ = "input_submission_items"
+    __table_args__ = (
+        UniqueConstraint("submission_id", "source_id", name="uq_input_submission_items_submission_source"),
+        Index("ix_input_submission_items_submission_position", "submission_id", "position"),
+    )
+
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("input_submissions.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("input_sources.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    source: Mapped[InputSource] = relationship()
+
+
 class InputSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """One persisted input source, regardless of how it was obtained.
 
@@ -183,6 +234,8 @@ class SourceDiscoveryRun(Base, UUIDPrimaryKeyMixin):
 __all__ = [
     "CategoryDiscoverySetting",
     "InputSource",
+    "InputSubmission",
+    "InputSubmissionItem",
     "RssFeed",
     "SourceCacheEntry",
     "SourceDiscoveryRun",

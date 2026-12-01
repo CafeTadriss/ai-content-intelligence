@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -42,6 +43,8 @@ class _ManualInputBase(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     note: str | None = Field(default=None, max_length=2000)
     tags: list[str] = Field(default_factory=list)
+    # Optional batch membership. Sources remain independently addressable.
+    submission_id: uuid.UUID | None = None
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -64,6 +67,7 @@ class ManualTextInput(_ManualInputBase):
 class ManualTextBatchInput(BaseModel):
     # The configured batch limit is enforced by the service, which owns settings.
     items: list[ManualTextInput] = Field(min_length=1)
+    submission_id: uuid.UUID | None = None
 
 
 class ManualPdfInput(BaseModel):
@@ -104,10 +108,46 @@ class InputSourceStats(BaseModel):
     failed: int
 
 
+class InputSubmissionCreate(BaseModel):
+    category_id: uuid.UUID
+    label: str | None = Field(default=None, max_length=255)
+    note: str | None = Field(default=None, max_length=4000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
+class InputSubmissionCounts(BaseModel):
+    total: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    pending: int = 0
+
+
+class InputSubmissionSummary(BaseModel):
+    id: uuid.UUID
+    category_id: uuid.UUID
+    category_slug: str
+    category_name: str
+    label: str | None
+    note: str | None
+    created_by: str | None
+    status: str
+    counts: InputSubmissionCounts
+    created_at: datetime
+    updated_at: datetime
+
+
+class InputSubmissionRead(InputSubmissionSummary):
+    items: list[InputContract]
+
+
 __all__ = [
     "MAX_TAGS",
     "MAX_TAG_LENGTH",
     "InputSourceStats",
+    "InputSubmissionCounts",
+    "InputSubmissionCreate",
+    "InputSubmissionRead",
+    "InputSubmissionSummary",
     "ManualPdfInput",
     "ManualTextBatchInput",
     "ManualTextBatchResponse",

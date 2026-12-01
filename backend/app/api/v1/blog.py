@@ -24,9 +24,12 @@ from app.api.deps import (
     require_editor,
     require_reviewer,
 )
+from app.core.config import get_settings
 from app.core.errors import NotFoundError
 from app.models.blog import BlogArticle
 from app.models.content import ContentItem
+from app.models.intelligence import ImageAsset
+from app.providers.storage.local import LocalFileStorage
 from app.services.blog import BlogService
 from app.services.publishing import PublishingService
 
@@ -53,6 +56,8 @@ class BlogArticlePublic(BaseModel):
     category_name: str
     published_at: datetime | None
     updated_at: datetime
+    # Relative API path when a cover exists; only for PUBLISHED articles.
+    cover_url: str | None = None
 
 
 class BlogCategoryPublic(BaseModel):
@@ -139,6 +144,7 @@ def _public_read(article: BlogArticle) -> BlogArticlePublic:
         category_name=article.category.name if article.category else "",
         published_at=article.published_at,
         updated_at=article.updated_at,
+        cover_url=f"/api/v1/public/blog/{article.slug}/cover" if article.cover_asset_id else None,
     )
 
 
@@ -196,6 +202,37 @@ def public_article(slug: str, service: ServiceDep) -> BlogArticlePublic:
         # Drafts, scheduled and unknown slugs are indistinguishable publicly.
         raise NotFoundError("Blog article not found")
     return _public_read(article)
+
+
+@router.get("/public/blog/{slug}/cover")
+def public_article_cover(slug: str, service: ServiceDep):
+    """Serve a cover image only while its article is PUBLISHED.
+
+    Unpublishing or deleting the article (or clearing its cover) makes this
+    endpoint 404 immediately. Draft/scheduled assets are never reachable here.
+    """
+    from fastapi import Response
+
+    article = service.get_public_by_slug(slug)
+    if article is None or article.cover_asset_id is None:
+        raise NotFoundError("Blog article cover not found")
+    asset = service.db.get(ImageAsset, article.cover_asset_id)
+    if asset is None or asset.status != "ready" or not asset.storage_path:
+        raise NotFoundError("Blog article cover not found")
+    storage = LocalFileStorage(get_settings().storage_root)
+    try:
+        data = storage.read(asset.storage_path)
+    except (FileNotFoundError, ValueError):
+        raise NotFoundError("Blog article cover not found") from None
+    return Response(
+        content=data,
+        media_type=asset.content_type or "application/octet-stream",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=60",
+            "Content-Disposition": f'inline; filename="{asset.id}"',
+        },
+    )
 
 
 @router.get("/public/blog/{slug}/related", response_model=list[BlogArticlePublic])

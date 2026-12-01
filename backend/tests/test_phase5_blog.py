@@ -440,3 +440,83 @@ def test_public_categories_only_count_published_articles(rbac_client, approved_b
     assert after.status_code == 200
     assert [row["slug"] for row in after.json()] == [article["category_slug"]]
     assert after.json()[0]["count"] == 1
+
+
+# ---------------------------------------------------------------- cover image
+
+
+def test_public_cover_only_while_published(rbac_client, approved_blog_item) -> None:
+    """A cover image is served publicly only through a PUBLISHED article."""
+    from app.providers.images.base import ImageGenerationRequest
+    from app.providers.images.mock import MockImageProvider
+
+    client, tokens, _ = rbac_client
+    token = tokens["admin"]
+    item_id = str(approved_blog_item.id)
+
+    article = _create_article(client, token, item_id)
+
+    brief = client.post(
+        f"/api/v1/content-items/{item_id}/visual-brief",
+        json={"actor": "e"},
+        headers=_headers(token),
+    )
+    assert brief.status_code == 201, brief.text
+    png = MockImageProvider().generate(
+        ImageGenerationRequest(prompt="cover", aspect_ratio="1:1")
+    ).image_bytes
+    upload = client.post(
+        f"/api/v1/visual-briefs/{brief.json()['id']}/upload",
+        files={"file": ("cover.png", png, "image/png")},
+        data={"actor": "e"},
+        headers=_headers(token),
+    )
+    assert upload.status_code == 201, upload.text
+    asset_id = upload.json()["id"]
+
+    patched = client.patch(
+        f"/api/v1/blog/studio/articles/{article['id']}",
+        json={"actor": "e", "cover_asset_id": asset_id},
+        headers=_headers(token),
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["cover_asset_id"] == asset_id
+
+    # Draft: no public article and no public cover.
+    assert client.get(f"/api/v1/public/blog/{article['slug']}").status_code == 404
+    assert client.get(f"/api/v1/public/blog/{article['slug']}/cover").status_code == 404
+
+    published = _publish(client, token, article["id"])
+    assert published["published_at"] is not None
+
+    public = client.get(f"/api/v1/public/blog/{article['slug']}")
+    assert public.status_code == 200
+    cover_url = public.json()["cover_url"]
+    assert cover_url == f"/api/v1/public/blog/{article['slug']}/cover"
+
+    cover = client.get(cover_url)
+    assert cover.status_code == 200
+    assert cover.headers["content-type"].startswith("image/png")
+    assert cover.headers["x-content-type-options"] == "nosniff"
+    assert cover.content == png
+
+    # Unpublishing hides both the article and its cover immediately.
+    unpublished = client.post(
+        f"/api/v1/blog/studio/articles/{article['id']}/unpublish",
+        json={"actor": "e"},
+        headers=_headers(token),
+    )
+    assert unpublished.status_code == 200, unpublished.text
+    assert client.get(f"/api/v1/public/blog/{article['slug']}").status_code == 404
+    assert client.get(f"/api/v1/public/blog/{article['slug']}/cover").status_code == 404
+
+
+def test_article_without_cover_reports_no_cover_url(rbac_client, approved_blog_item) -> None:
+    client, tokens, _ = rbac_client
+    token = tokens["admin"]
+    article = _create_article(client, token, str(approved_blog_item.id))
+    _publish(client, token, article["id"])
+    public = client.get(f"/api/v1/public/blog/{article['slug']}")
+    assert public.status_code == 200
+    assert public.json()["cover_url"] is None
+    assert client.get(f"/api/v1/public/blog/{article['slug']}/cover").status_code == 404

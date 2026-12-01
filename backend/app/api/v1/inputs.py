@@ -16,6 +16,9 @@ from app.schemas.common import Page
 from app.schemas.input_contract import InputContract, InputSourceIngestResponse
 from app.schemas.sources import (
     InputSourceStats,
+    InputSubmissionCreate,
+    InputSubmissionRead,
+    InputSubmissionSummary,
     ManualPdfInput,
     ManualTextBatchInput,
     ManualTextBatchResponse,
@@ -26,6 +29,7 @@ from app.schemas.sources import (
 )
 from app.services.input_sources import IngestOutcome
 from app.services.manual_input import ManualInputService
+from app.services.submissions import InputSubmissionService
 
 router = APIRouter(prefix="/inputs", tags=["inputs"])
 
@@ -35,7 +39,12 @@ def build_service(db: Annotated[Session, Depends(get_db)]) -> ManualInputService
     return ManualInputService(db)
 
 
+def build_submission_service(db: Annotated[Session, Depends(get_db)]) -> InputSubmissionService:
+    return InputSubmissionService(db)
+
+
 ServiceDep = Annotated[ManualInputService, Depends(build_service)]
+SubmissionDep = Annotated[InputSubmissionService, Depends(build_submission_service)]
 ScopeDep = Annotated[CategoryScope, Depends(get_category_scope)]
 
 
@@ -55,29 +64,77 @@ def _response(service: ManualInputService, outcome: IngestOutcome) -> InputSourc
     )
 
 
+def _resolve_submission(
+    submissions: InputSubmissionService,
+    *,
+    submission_id: uuid.UUID | None,
+    category_id: uuid.UUID,
+    scope: CategoryScope,
+):
+    """Load and authorize an optional submission before any importer runs."""
+    if submission_id is None:
+        return None
+    submission = submissions.get(submission_id)
+    scope.assert_allowed(submission.category_id)
+    submissions.ensure_category_matches(submission, category_id)
+    return submission
+
+
+def _attach(
+    submissions: InputSubmissionService,
+    submission,
+    source,
+) -> None:
+    if submission is not None and source is not None:
+        submissions.add_source(submission.id, source)
+
+
 @router.post("/web", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_web(payload: ManualWebInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+def ingest_web(
+    payload: ManualWebInput, service: ServiceDep, submissions: SubmissionDep, scope: ScopeDep
+) -> InputSourceIngestResponse:
     scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
-    return _response(service, service.ingest_web(payload, category))
+    submission = _resolve_submission(
+        submissions, submission_id=payload.submission_id, category_id=payload.category_id, scope=scope
+    )
+    outcome = service.ingest_web(payload, category)
+    _attach(submissions, submission, outcome.source)
+    return _response(service, outcome)
 
 
 @router.post("/youtube", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_youtube(payload: ManualYouTubeInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+def ingest_youtube(
+    payload: ManualYouTubeInput, service: ServiceDep, submissions: SubmissionDep, scope: ScopeDep
+) -> InputSourceIngestResponse:
     scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
-    return _response(service, service.ingest_youtube(payload, category))
+    submission = _resolve_submission(
+        submissions, submission_id=payload.submission_id, category_id=payload.category_id, scope=scope
+    )
+    outcome = service.ingest_youtube(payload, category)
+    _attach(submissions, submission, outcome.source)
+    return _response(service, outcome)
 
 
 @router.post("/text", response_model=InputSourceIngestResponse, status_code=201)
-def ingest_text(payload: ManualTextInput, service: ServiceDep, scope: ScopeDep) -> InputSourceIngestResponse:
+def ingest_text(
+    payload: ManualTextInput, service: ServiceDep, submissions: SubmissionDep, scope: ScopeDep
+) -> InputSourceIngestResponse:
     scope.assert_allowed(payload.category_id)
     category = _resolve_category(service, payload.category_id)
-    return _response(service, service.ingest_text(payload, category))
+    submission = _resolve_submission(
+        submissions, submission_id=payload.submission_id, category_id=payload.category_id, scope=scope
+    )
+    outcome = service.ingest_text(payload, category)
+    _attach(submissions, submission, outcome.source)
+    return _response(service, outcome)
 
 
 @router.post("/text/batch", response_model=ManualTextBatchResponse, status_code=201)
-def ingest_text_batch(payload: ManualTextBatchInput, service: ServiceDep, scope: ScopeDep) -> ManualTextBatchResponse:
+def ingest_text_batch(
+    payload: ManualTextBatchInput, service: ServiceDep, submissions: SubmissionDep, scope: ScopeDep
+) -> ManualTextBatchResponse:
     # Fail fast before any ingestion when a target category is out of scope.
     for item in payload.items:
         scope.assert_allowed(item.category_id)
@@ -88,22 +145,39 @@ def ingest_text_batch(payload: ManualTextBatchInput, service: ServiceDep, scope:
         category = service.categories.get(item.category_id)
         if category is not None and category.is_active:
             category_by_id[category.id] = category
-    return service.ingest_texts(payload.items, category_by_id=category_by_id)
+    result = service.ingest_texts(payload.items, category_by_id=category_by_id)
+    if payload.submission_id is not None:
+        # A batch shares one category by design; use the first item's category.
+        submission = _resolve_submission(
+            submissions,
+            submission_id=payload.submission_id,
+            category_id=payload.items[0].category_id,
+            scope=scope,
+        )
+        for item in result.items:
+            if item.success and item.source is not None:
+                _attach(submissions, submission, service.get_source(item.source.source_id))
+    return result
 
 
 @router.post("/pdf", response_model=InputSourceIngestResponse, status_code=201)
 def ingest_pdf(
     service: ServiceDep,
+    submissions: SubmissionDep,
     scope: ScopeDep,
     file: Annotated[UploadFile, File(description="PDF file to store and extract")],
     category_id: Annotated[uuid.UUID, Form()],
     title: Annotated[str | None, Form()] = None,
     note: Annotated[str | None, Form()] = None,
+    submission_id: Annotated[uuid.UUID | None, Form()] = None,
     # Repeated multipart fields are accepted; comma-separated values are also split.
     tags: Annotated[list[str] | None, Form()] = None,
 ) -> InputSourceIngestResponse:
     scope.assert_allowed(category_id)
     category = _resolve_category(service, category_id)
+    submission = _resolve_submission(
+        submissions, submission_id=submission_id, category_id=category_id, scope=scope
+    )
 
     raw_tags: list[str] = []
     for value in tags or []:
@@ -137,12 +211,81 @@ def ingest_pdf(
         payload=payload,
         category=category,
     )
+    _attach(submissions, submission, outcome.source)
     return _response(service, outcome)
 
 
 @router.get("/stats", response_model=InputSourceStats)
 def input_source_stats(service: ServiceDep) -> InputSourceStats:
     return service.stats()
+
+
+# ------------------------------------------------------------ submissions
+# Declared before ``/{source_id}`` so the literal path always wins.
+
+
+@router.post("/submissions", response_model=InputSubmissionRead, status_code=201)
+def create_submission(
+    payload: InputSubmissionCreate,
+    service: ServiceDep,
+    submissions: SubmissionDep,
+    scope: ScopeDep,
+) -> InputSubmissionRead:
+    scope.assert_allowed(payload.category_id)
+    category = _resolve_category(service, payload.category_id)
+    submission = submissions.create(category, payload)
+    return submissions.read(submission, contract_builder=service.build_contract)
+
+
+@router.get("/submissions", response_model=Page[InputSubmissionSummary])
+def list_submissions(
+    submissions: SubmissionDep,
+    scope: ScopeDep,
+    category_id: uuid.UUID | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> Page[InputSubmissionSummary]:
+    if scope.is_scoped:
+        if category_id is not None:
+            scope.assert_allowed(category_id)
+        rows, total = submissions.list(
+            category_id=category_id,
+            category_ids=scope.allowed_ids or [],
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        rows, total = submissions.list(category_id=category_id, limit=limit, offset=offset)
+    return Page[InputSubmissionSummary](
+        items=[submissions.summary(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/submissions/{submission_id}", response_model=InputSubmissionRead)
+def get_submission(
+    submission_id: uuid.UUID,
+    service: ServiceDep,
+    submissions: SubmissionDep,
+    scope: ScopeDep,
+) -> InputSubmissionRead:
+    submission = submissions.get(submission_id)
+    scope.assert_allowed(submission.category_id)
+    return submissions.read(submission, contract_builder=service.build_contract)
+
+
+@router.post("/submissions/{submission_id}/retry-failed", response_model=InputSubmissionRead)
+def retry_failed_submission(
+    submission_id: uuid.UUID,
+    service: ServiceDep,
+    submissions: SubmissionDep,
+    scope: ScopeDep,
+) -> InputSubmissionRead:
+    submission = submissions.get(submission_id)
+    scope.assert_allowed(submission.category_id)
+    return submissions.retry_failed(submission, service)
 
 
 @router.get("", response_model=Page[InputContract])

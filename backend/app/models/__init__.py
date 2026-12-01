@@ -25,6 +25,8 @@ from app.models.settings import RuntimeSetting
 from app.models.sources import (
     CategoryDiscoverySetting,
     InputSource,
+    InputSubmission,
+    InputSubmissionItem,
     RssFeed,
     SourceCacheEntry,
     SourceDiscoveryRun,
@@ -49,6 +51,8 @@ __all__ = [
     "ImageGuideline",
     "ImageProviderConfig",
     "InputSource",
+    "InputSubmission",
+    "InputSubmissionItem",
     "Keyword",
     "LLMUsage",
     "PromptTemplate",

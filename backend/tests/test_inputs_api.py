@@ -322,3 +322,136 @@ def test_tags_are_normalized_and_validated(client: TestClient, db: Session, seed
     )
     assert too_many.status_code == 422
     assert too_many.json()["error"]["code"] == "validation_error"
+
+
+# --------------------------------------------------------------- submissions
+
+
+class _FailingFetcher:
+    def validate_url(self, url: str) -> str:
+        return url
+
+    def fetch(self, url: str):
+        from app.providers.fetch.safe_http import FetchError
+
+        raise FetchError("connection timed out")
+
+
+def test_multi_source_submission_groups_items_and_retries_only_failures(
+    client: TestClient, db: Session, seeded, configure_inputs, tmp_path: Path
+) -> None:
+    category = _category(db)
+    configure_inputs()
+
+    created = client.post(
+        "/api/v1/inputs/submissions",
+        json={"category_id": str(category.id), "label": "هفته ۳۵", "actor": "editor-1"},
+    )
+    assert created.status_code == 201, created.text
+    submission = created.json()
+    assert submission["status"] == "empty"
+    assert submission["items"] == []
+
+    text = client.post(
+        "/api/v1/inputs/text",
+        json={
+            "text": "First source of a multi-source submission.",
+            "category_id": str(category.id),
+            "submission_id": submission["id"],
+        },
+    )
+    assert text.status_code == 201
+
+    web = client.post(
+        "/api/v1/inputs/web",
+        json={
+            "url": "https://example.org/healthy",
+            "category_id": str(category.id),
+            "submission_id": submission["id"],
+        },
+    )
+    assert web.status_code == 201
+
+    detail = client.get(f"/api/v1/inputs/submissions/{submission['id']}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["counts"] == {"total": 2, "succeeded": 2, "failed": 0, "pending": 0}
+    assert body["status"] == "completed"
+    assert {item["source_type"] for item in body["items"]} == {"text", "web"}
+
+    # A failing provider still persists the failed item; the successful items survive.
+    configure_inputs(fetcher=_FailingFetcher())
+    failed = client.post(
+        "/api/v1/inputs/web",
+        json={
+            "url": "https://example.org/broken",
+            "category_id": str(category.id),
+            "submission_id": submission["id"],
+        },
+    )
+    assert failed.status_code == 201
+    assert failed.json()["source"]["processing_status"] == "failed"
+
+    partial = client.get(f"/api/v1/inputs/submissions/{submission['id']}").json()
+    assert partial["status"] == "partial"
+    assert partial["counts"] == {"total": 3, "succeeded": 2, "failed": 1, "pending": 0}
+
+    # Retry only the failed item, with a healthy provider again.
+    configure_inputs()
+    retried = client.post(f"/api/v1/inputs/submissions/{submission['id']}/retry-failed")
+    assert retried.status_code == 200, retried.text
+    result = retried.json()
+    assert result["status"] == "completed"
+    assert result["counts"] == {"total": 3, "succeeded": 3, "failed": 0, "pending": 0}
+
+    listed = client.get("/api/v1/inputs/submissions")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+
+
+def test_submission_rejects_category_mismatch(
+    client: TestClient, db: Session, seeded, configure_inputs
+) -> None:
+    category = _category(db)
+    configure_inputs()
+    submission = client.post(
+        "/api/v1/inputs/submissions", json={"category_id": str(category.id)}
+    ).json()
+
+    other = CategoryRepository(db).get_by_slug("academic")
+    assert other is not None
+    mismatch = client.post(
+        "/api/v1/inputs/text",
+        json={
+            "text": "Wrong category for this batch.",
+            "category_id": str(other.id),
+            "submission_id": submission["id"],
+        },
+    )
+    assert mismatch.status_code == 422
+    assert mismatch.json()["error"]["code"] == "business_rule_violation"
+
+
+def test_submission_is_category_scoped(rbac_client) -> None:
+    from tests.conftest import _headers
+
+    client, tokens, category_ids = rbac_client
+    allowed = client.post(
+        "/api/v1/inputs/submissions",
+        json={"category_id": str(category_ids["ai"])},
+        headers=_headers(tokens["ai"]),
+    )
+    assert allowed.status_code == 201
+
+    forbidden = client.post(
+        "/api/v1/inputs/submissions",
+        json={"category_id": str(category_ids["academic"])},
+        headers=_headers(tokens["ai"]),
+    )
+    assert forbidden.status_code == 403
+
+    listing = client.get("/api/v1/inputs/submissions", headers=_headers(tokens["ai"]))
+    assert listing.status_code == 200
+    assert listing.json()["total"] == 1
+    assert listing.json()["items"][0]["category_id"] == str(category_ids["ai"])
+
