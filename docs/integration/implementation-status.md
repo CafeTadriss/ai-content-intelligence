@@ -50,7 +50,10 @@ State: **uncommitted**, not merged, not deployed.
 - New pages: `page.tsx` (dashboard), `opportunities`, `library`, `research`,
   `visual-studio`, `editorial-qc`, `users`.
 - `app/inputs/page.tsx`: composer above preserved quick form.
-- `app/login/page.tsx`: split auth layout.
+- `app/login/page.tsx`: split auth layout with logo, icon fields, password
+  visibility, Caps Lock hint, and clearer Persian copy.
+- `public/brand/cafe-tadrees-logo.png`, `app/icon.png`: brand logo and favicon,
+  also used by the sidebar, header breadcrumb, and public blog shell.
 - `app/blog/page.tsx`, `app/blog/[slug]/page.tsx`, `lib/blog.ts`,
   `lib/types.ts`, `lib/format.ts`: covers, OG metadata, labels/types.
 - `package.json` / lockfile: `lucide-react`.

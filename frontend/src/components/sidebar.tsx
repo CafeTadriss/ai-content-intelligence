@@ -121,8 +121,8 @@ export function Sidebar() {
     >
       <div className="sidebar-brand-row">
         <Link href="/" className="brand" onClick={closeMobile}>
-          <span className="brand-mark" aria-hidden="true">
-            ک
+          <span className="brand-logo" aria-hidden="true">
+            <img src="/brand/cafe-tadrees-logo.png" alt="" width={44} height={44} />
           </span>
           <span className="brand-copy">
             <strong>CaféTadris</strong>

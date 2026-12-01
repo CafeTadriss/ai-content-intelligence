@@ -204,6 +204,9 @@ export function Header() {
           <Menu size={18} aria-hidden="true" />
         </button>
         <nav aria-label="مسیر صفحه" className="breadcrumb">
+          <span className="breadcrumb-logo" aria-hidden="true">
+            <img src="/brand/cafe-tadrees-logo.png" alt="" width={22} height={22} />
+          </span>
           <span className="breadcrumb-root">کافه‌تدریس</span>
           <ChevronLeft size={13} aria-hidden="true" />
           <strong>{section}</strong>

@@ -150,7 +150,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <div className="auth-shell">
         <div className="auth-card">
           <div className="auth-brand">
-            <span className="brand-mark">ک</span>
+            <span className="brand-logo" aria-hidden="true">
+              <img src="/brand/cafe-tadrees-logo.png" alt="" width={44} height={44} />
+            </span>
             <div>
               <strong>ارتباط با سرور برقرار نشد</strong>
               <p className="muted small">وضعیت نشست قابل بررسی نیست.</p>

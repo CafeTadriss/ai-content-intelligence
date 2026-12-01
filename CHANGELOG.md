@@ -33,6 +33,11 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ### Changed (2026-12-01 — unified UI/UX integration)
 
+- Brand logo applied across the login screen, app sidebar, header breadcrumb,
+  public blog shell, and favicon.
+- Login screen rebuilt as a polished two-panel layout with gradient accents,
+  icon-backed fields, password visibility toggle, Caps Lock hint, and clearer
+  Persian copy (the `admin` placeholder was removed).
 - Login screen uses the new split layout and design tokens.
 - `lucide-react@^0.546.0` added for the approved icon language.
 - No runtime mock data remains in the product UI.

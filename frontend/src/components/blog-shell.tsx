@@ -11,7 +11,9 @@ export function BlogShell({ children }: { children: ReactNode }) {
       <header className="blog-topbar">
         <div className="blog-topbar-inner">
           <Link href="/blog" className="brand">
-            <span className="brand-mark">ک</span>
+            <span className="brand-logo" aria-hidden="true">
+              <img src="/brand/cafe-tadrees-logo.png" alt="" width={44} height={44} />
+            </span>
             <span className="brand-copy">
               <strong>کافه‌تدریس</strong>
               <small>بلاگ آموزشی</small>
