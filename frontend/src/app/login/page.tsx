@@ -4,16 +4,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import {
-  CheckCircle2,
   Eye,
   EyeOff,
-  GraduationCap,
-  Layers,
   Loader2,
   LockKeyhole,
   LogIn,
   ShieldCheck,
-  Sparkles,
   UserRound,
 } from "lucide-react";
 
@@ -97,64 +93,25 @@ function LoginScreen() {
       </div>
 
       <div className="auth-layout">
-        <aside className="auth-aside">
-          <div className="auth-aside-brand">
-            <span className="auth-logo auth-logo-lg" aria-hidden="true">
-              <img src="/brand/cafe-tadrees-logo.png" alt="" width={72} height={72} />
-            </span>
-            <div>
-              <strong>CaféTadris</strong>
-              <small>کارخانه محتوای هوشمند</small>
-            </div>
-          </div>
-
-          <p className="eyebrow">CONTENT INTELLIGENCE PLATFORM</p>
-          <h1>از ایده تا انتشار، یک جریان یکپارچه</h1>
-          <p className="auth-aside-lead">
-            ورودی چندمنبعی، پژوهش آکادمیک، تولید چندکاناله، بازبینی انسانی و انتشار — همه روی داده واقعی و
-            قابل ردیابی.
-          </p>
-
-          <ul className="auth-points">
-            <li>
-              <Sparkles size={16} aria-hidden="true" />
-              کشف موضوع از وب، یوتیوب و PDF
-            </li>
-            <li>
-              <GraduationCap size={16} aria-hidden="true" />
-              پژوهش آکادمیک و تولید چندکاناله
-            </li>
-            <li>
-              <ShieldCheck size={16} aria-hidden="true" />
-              کنترل کیفیت و تصمیم تحریریه مستند
-            </li>
-            <li>
-              <Layers size={16} aria-hidden="true" />
-              بلاگ عمومی با SEO و کاور منتشرشده
-            </li>
-          </ul>
-
-          <div className="auth-trust">
-            <ShieldCheck size={16} aria-hidden="true" />
-            <span>دسترسی نقش‌محور با محدوده دسته‌بندی مشخص</span>
-          </div>
-        </aside>
-
         <form className="auth-card" onSubmit={submit} aria-busy={busy}>
           <div className="auth-brand">
             <span className="auth-logo" aria-hidden="true">
-              <img src="/brand/cafe-tadrees-logo.png" alt="" width={52} height={52} />
+              <img src="/brand/cafe-tadrees-logo.png" alt="" width={54} height={54} />
             </span>
-            <div>
-              <strong>ورود به کافه‌تدریس</strong>
-              <p className="muted small">برای ادامه، اطلاعات حساب خود را وارد کنید</p>
+            <div className="auth-brand-copy">
+              <strong>کافه‌تدریس</strong>
+              <p className="muted small">CaféTadris · کارخانه محتوای هوشمند</p>
             </div>
+            <span className="auth-secure-chip">
+              <ShieldCheck size={13} aria-hidden="true" />
+              امن
+            </span>
           </div>
 
           <div className="auth-card-head">
-            <h2>خوش برگشتید</h2>
+            <h2>ورود به حساب</h2>
             <p className="muted small">
-              نام کاربری و رمز عبور را مدیر ارشد سیستم در اختیار شما قرار داده است.
+              برای ادامه، نام کاربری و رمز عبور خود را وارد کنید.
             </p>
           </div>
 
@@ -238,8 +195,8 @@ function LoginScreen() {
           </div>
 
           <div className="auth-footnote">
-            <CheckCircle2 size={15} aria-hidden="true" />
-            <span>نشست شما با توکن امن مدیریت می‌شود و پس از خروج بسته خواهد شد.</span>
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>دسترسی فقط برای اعضای مجاز تیم کافه‌تدریس</span>
           </div>
         </form>
       </div>

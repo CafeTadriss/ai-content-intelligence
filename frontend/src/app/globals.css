@@ -2799,11 +2799,33 @@ fieldset.source-set > legend {
   pointer-events: none;
 }
 
+.auth-backdrop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 78vmax;
+  height: 78vmax;
+  transform: translate(-50%, -50%);
+  background: conic-gradient(
+    from 0deg,
+    rgba(255, 144, 0, 0.18),
+    rgba(22, 133, 124, 0.2),
+    rgba(255, 144, 0, 0.1),
+    rgba(22, 133, 124, 0.18),
+    rgba(255, 144, 0, 0.18)
+  );
+  filter: blur(72px);
+  opacity: 0.7;
+  animation: auth-aurora 34s linear infinite;
+}
+
 .auth-orb {
   position: absolute;
   border-radius: 50%;
   filter: blur(8px);
   opacity: 0.55;
+  will-change: transform;
 }
 
 .auth-orb-one {
@@ -2812,6 +2834,7 @@ fieldset.source-set > legend {
   top: -16rem;
   inset-inline-start: -10rem;
   background: radial-gradient(circle, rgba(22, 133, 124, 0.32), transparent 68%);
+  animation: auth-float-a 19s ease-in-out infinite;
 }
 
 .auth-orb-two {
@@ -2820,6 +2843,7 @@ fieldset.source-set > legend {
   bottom: -15rem;
   inset-inline-end: -8rem;
   background: radial-gradient(circle, rgba(255, 144, 0, 0.34), transparent 68%);
+  animation: auth-float-b 23s ease-in-out infinite;
 }
 
 .auth-grid {
@@ -2830,65 +2854,62 @@ fieldset.source-set > legend {
     linear-gradient(to bottom, rgba(127, 127, 127, 0.07) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(ellipse 75% 60% at 50% 45%, #000 20%, transparent 78%);
+  animation: auth-grid-drift 26s linear infinite;
+}
+
+@keyframes auth-aurora {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes auth-float-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(3rem, 2.5rem, 0) scale(1.12);
+  }
+}
+
+@keyframes auth-float-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-2.5rem, -2rem, 0) scale(1.1);
+  }
+}
+
+@keyframes auth-grid-drift {
+  to {
+    background-position: 44px 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-backdrop::before,
+  .auth-orb-one,
+  .auth-orb-two,
+  .auth-grid {
+    animation: none;
+  }
 }
 
 .auth-layout {
   position: relative;
   z-index: 1;
-  width: min(1000px, 100%);
-  display: grid;
-  grid-template-columns: 1.08fr minmax(340px, 462px);
-  gap: clamp(1rem, 2.4vw, 1.8rem);
-  align-items: stretch;
-}
-
-.auth-aside {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  padding: clamp(1.5rem, 2.8vw, 2.4rem);
-  border-radius: 24px;
-  border: 1px solid var(--line);
-  overflow: hidden;
-  background:
-    radial-gradient(560px 260px at 100% 0%, rgba(255, 144, 0, 0.18), transparent 65%),
-    radial-gradient(460px 240px at 0% 100%, rgba(22, 133, 124, 0.18), transparent 65%),
-    var(--surface);
-  box-shadow: var(--shadow);
-}
-
-.auth-aside::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 4px;
-  background: linear-gradient(90deg, var(--brand-primary), var(--brand-secondary));
-}
-
-.auth-aside-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-}
-
-.auth-aside-brand strong {
-  display: block;
-  font-size: 1.15rem;
-  color: var(--text-primary);
-}
-
-.auth-aside-brand small {
-  color: var(--text-muted);
-  font-size: 0.78rem;
+  width: min(480px, 100%);
 }
 
 .auth-logo {
   display: inline-grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
   overflow: hidden;
   flex-shrink: 0;
   background: #f79009;
@@ -2904,70 +2925,18 @@ fieldset.source-set > legend {
   display: block;
 }
 
-.auth-logo-lg {
-  width: 72px;
-  height: 72px;
-  border-radius: 20px;
-}
-
-.auth-aside .eyebrow {
-  color: var(--brand-primary-text);
-  letter-spacing: 0.12em;
-  margin-top: 0.3rem;
-}
-
-.auth-aside h1 {
-  font-size: clamp(1.45rem, 2.4vw, 1.95rem);
-  line-height: 1.5;
-  margin: 0;
-  color: var(--text-primary);
-}
-
-.auth-aside-lead {
-  color: var(--ink-soft);
-  font-size: 0.95rem;
-  line-height: 2;
-  margin: 0;
-}
-
-.auth-points {
-  list-style: none;
-  margin: 0.35rem 0 0;
-  padding: 0;
-  display: grid;
-  gap: 0.55rem;
-}
-
-.auth-points li {
-  display: flex;
+.auth-secure-chip {
+  margin-inline-start: auto;
+  display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: 12px;
-  background: var(--surface-alt);
-  border: 1px solid var(--divider-subtle);
-  font-size: 0.88rem;
-  color: var(--ink-soft);
-}
-
-.auth-points li svg {
+  gap: 0.28rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: var(--brand-secondary-subtle);
+  border: 1px solid var(--brand-secondary-border);
   color: var(--brand-secondary);
-  flex-shrink: 0;
-}
-
-.auth-trust {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-top: 1rem;
-  border-top: 1px dashed var(--line);
-  color: var(--text-muted);
-  font-size: 0.8rem;
-}
-
-.auth-trust svg {
-  color: var(--brand-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
@@ -2976,34 +2945,45 @@ fieldset.source-set > legend {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 0.95rem;
-  padding: clamp(1.45rem, 2.8vw, 2.2rem);
-  background: var(--surface);
+  gap: 1rem;
+  padding: clamp(1.5rem, 3vw, 2.3rem);
+  overflow: hidden;
+  background:
+    radial-gradient(420px 220px at 100% 0%, var(--brand-primary-subtle), transparent 72%),
+    radial-gradient(360px 200px at 0% 100%, var(--brand-secondary-subtle), transparent 72%),
+    var(--surface);
   border: 1px solid var(--line);
-  border-radius: 24px;
-  box-shadow: var(--shadow-overlay);
+  border-radius: 26px;
+  box-shadow:
+    var(--shadow-overlay),
+    0 30px 80px -50px rgba(255, 144, 0, 0.6);
 }
 
 .auth-card::before {
   content: "";
   position: absolute;
   inset: 0 0 auto;
-  height: 4px;
-  border-radius: 24px 24px 0 0;
+  height: 5px;
+  border-radius: 26px 26px 0 0;
   background: linear-gradient(90deg, var(--brand-primary), var(--brand-secondary));
 }
 
 .auth-brand {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.8rem;
   padding-bottom: 1rem;
   border-bottom: 1px dashed var(--line);
 }
 
+.auth-brand-copy {
+  min-width: 0;
+}
+
 .auth-brand strong {
   display: block;
-  font-size: 1.06rem;
+  font-size: 1.08rem;
   color: var(--text-primary);
 }
 
@@ -3167,12 +3147,14 @@ fieldset.source-set > legend {
 
 .auth-footnote {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 0.45rem;
   margin: 0;
-  text-align: start;
+  text-align: center;
   line-height: 1.8;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -3192,16 +3174,6 @@ fieldset.source-set > legend {
   flex: 1;
 }
 
-@media (max-width: 860px) {
-  .auth-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .auth-aside {
-    display: none;
-  }
-}
-
 @media (max-width: 560px) {
   .auth-card {
     padding: 1.3rem 1.1rem;
@@ -3210,6 +3182,19 @@ fieldset.source-set > legend {
 
   .auth-card::before {
     border-radius: 18px 18px 0 0;
+  }
+
+  .auth-brand {
+    gap: 0.6rem;
+  }
+
+  .auth-secure-chip {
+    display: none;
+  }
+
+  .auth-footnote {
+    align-items: flex-start;
+    text-align: start;
   }
 }
 
