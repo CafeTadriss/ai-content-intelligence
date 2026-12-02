@@ -79,6 +79,7 @@ class InputSubmissionService:
     def create(self, category: Category, payload: InputSubmissionCreate) -> InputSubmission:
         submission = InputSubmission(
             category_id=category.id,
+            cycle_id=payload.cycle_id,
             label=(payload.label or "").strip() or None,
             note=(payload.note or "").strip() or None,
             created_by=(payload.actor or "").strip() or None,
@@ -99,6 +100,7 @@ class InputSubmissionService:
         *,
         category_id: uuid.UUID | None = None,
         category_ids: list[uuid.UUID] | None = None,
+        cycle_id: uuid.UUID | None = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[InputSubmission], int]:
@@ -107,6 +109,8 @@ class InputSubmissionService:
             filters.append(InputSubmission.category_id == category_id)
         if category_ids is not None:
             filters.append(InputSubmission.category_id.in_(category_ids))
+        if cycle_id is not None:
+            filters.append(InputSubmission.cycle_id == cycle_id)
         total = self.db.scalar(select(func.count()).select_from(InputSubmission).where(*filters)) or 0
         rows = list(
             self.db.scalars(
@@ -175,6 +179,7 @@ class InputSubmissionService:
         return InputSubmissionSummary(
             id=submission.id,
             category_id=submission.category_id,
+            cycle_id=submission.cycle_id,
             category_slug=submission.category.slug if submission.category else "",
             category_name=submission.category.name if submission.category else "",
             label=submission.label,
@@ -192,6 +197,7 @@ class InputSubmissionService:
         summary = InputSubmissionSummary(
             id=submission.id,
             category_id=submission.category_id,
+            cycle_id=submission.cycle_id,
             category_slug=submission.category.slug if submission.category else "",
             category_name=submission.category.name if submission.category else "",
             label=submission.label,

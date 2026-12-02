@@ -63,7 +63,7 @@ const TABS: Array<{ key: ComposeTab; label: string; icon: typeof Link2 }> = [
 
 const HISTORY_LIMIT = 10;
 
-export function SubmissionComposer() {
+export function SubmissionComposer({ cycleId }: { cycleId?: string }) {
   const { user } = useAuth();
   const categories = useResource<Category[]>("composer:categories", () =>
     apiGet<Category[]>("/categories"),
@@ -77,8 +77,11 @@ export function SubmissionComposer() {
         ? apiGet<InputSubmissionRead>(`/inputs/submissions/${activeId}`)
         : Promise.resolve(null),
   );
-  const history = useResource<Page<InputSubmissionSummary>>("composer:history", () =>
-    apiGet<Page<InputSubmissionSummary>>("/inputs/submissions", { limit: HISTORY_LIMIT }),
+  const history = useResource<Page<InputSubmissionSummary>>(`composer:history:${cycleId ?? "all"}`, () =>
+    apiGet<Page<InputSubmissionSummary>>("/inputs/submissions", {
+      limit: HISTORY_LIMIT,
+      cycle_id: cycleId,
+    }),
   );
 
   usePolling(active.data?.status === "processing", active.reload, 4000);
@@ -101,6 +104,7 @@ export function SubmissionComposer() {
         <NewSubmission
           categories={categories}
           actor={user?.username}
+          cycleId={cycleId}
           onCreated={(id) => {
             setActiveId(id);
             history.reload();
@@ -185,10 +189,12 @@ export function SubmissionComposer() {
 function NewSubmission({
   categories,
   actor,
+  cycleId,
   onCreated,
 }: {
   categories: ReturnType<typeof useResource<Category[]>>;
   actor?: string;
+  cycleId?: string;
   onCreated: (id: string) => void;
 }) {
   const [categoryId, setCategoryId] = useState("");
@@ -208,6 +214,7 @@ function NewSubmission({
     try {
       const created = await apiPost<InputSubmissionRead>("/inputs/submissions", {
         category_id: effectiveCategory,
+        cycle_id: cycleId ?? null,
         label: label.trim() || null,
         note: note.trim() || null,
         actor: actor ?? null,

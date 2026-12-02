@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { Badge, Card, ErrorState, KeyValue, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
 import { apiGet } from "@/lib/api";
-import { CATEGORY_LABELS, faDate, faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import { CATEGORY_LABELS, faDate, faNumber, faPercent, labelOf, LONG_FORM_LABELS, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { Topic } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -58,7 +58,7 @@ export default function TopicDetailPage() {
             ))}
           </div>
           <div className="key-grid">
-            <KeyValue label="مناسب‌بودن بلندمدت" value={data.long_form_suitability} />
+            <KeyValue label="مناسب‌بودن بلندمدت" value={labelOf(LONG_FORM_LABELS, data.long_form_suitability)} />
             <KeyValue label="امتیاز بلندمدت" value={faNumber(data.long_form_score.toFixed(1))} />
             <KeyValue label="کلیدواژه مبدأ" value={data.original_keyword ?? "—"} />
             <KeyValue label="آخرین به‌روزرسانی" value={faDate(data.updated_at)} />

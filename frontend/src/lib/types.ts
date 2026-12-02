@@ -60,6 +60,8 @@ export interface Workflow {
 
 export interface Cycle {
   id: string;
+  name: string | null;
+  description: string | null;
   status: string;
   target_ai_count: number;
   target_academic_count: number;
@@ -69,6 +71,27 @@ export interface Cycle {
   error_message: string | null;
   extra_metadata: Record<string, unknown>;
   created_at: string;
+}
+
+export interface CycleStats {
+  sources_total: number;
+  sources_processed: number;
+  opportunities_total: number;
+  topics_total: number;
+  topics_approved: number;
+  topics_pending: number;
+  selections_total: number;
+  content_total: number;
+  content_approved: number;
+  content_pending_review: number;
+  pending_actions: number;
+  progress_percent: number;
+  current_stage: string;
+  last_activity: string | null;
+}
+
+export interface CycleOverview extends Cycle {
+  stats: CycleStats;
 }
 
 export interface TopicSource {
@@ -778,6 +801,7 @@ export interface InputSubmissionCounts {
 export interface InputSubmissionSummary {
   id: string;
   category_id: string;
+  cycle_id: string | null;
   category_slug: string;
   category_name: string;
   label: string | null;

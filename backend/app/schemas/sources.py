@@ -110,6 +110,7 @@ class InputSourceStats(BaseModel):
 
 class InputSubmissionCreate(BaseModel):
     category_id: uuid.UUID
+    cycle_id: uuid.UUID | None = None
     label: str | None = Field(default=None, max_length=255)
     note: str | None = Field(default=None, max_length=4000)
     actor: str | None = Field(default=None, max_length=120)
@@ -125,6 +126,7 @@ class InputSubmissionCounts(BaseModel):
 class InputSubmissionSummary(BaseModel):
     id: uuid.UUID
     category_id: uuid.UUID
+    cycle_id: uuid.UUID | None = None
     category_slug: str
     category_name: str
     label: str | None

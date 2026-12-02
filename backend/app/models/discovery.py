@@ -33,6 +33,10 @@ class DiscoveryCycle(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "discovery_cycles"
 
     status: Mapped[str] = mapped_column(String(32), default=DiscoveryCycleStatus.PENDING.value, nullable=False)
+    # Human-readable identity for the workspace. Both are optional: old cycles
+    # (and cycles created from the API) keep working without a name.
+    name: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
     # Kept for backwards compatibility and the legacy API fields; the
     # authoritative per-category map for new cycles is ``category_targets``.
     target_ai_count: Mapped[int] = mapped_column(Integer, default=30, nullable=False)

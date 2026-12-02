@@ -14,6 +14,8 @@ from app.schemas.workflows import WorkflowRead
 
 
 class DiscoveryCycleCreate(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
     target_ai_count: int | None = Field(default=None, ge=1, le=500)
     target_academic_count: int | None = Field(default=None, ge=1, le=500)
     category_targets: dict[str, int] | None = None
@@ -21,6 +23,8 @@ class DiscoveryCycleCreate(BaseModel):
 
 class DiscoveryCycleRead(ORMModel):
     id: uuid.UUID
+    name: str | None = None
+    description: str | None = None
     status: str
     target_ai_count: int
     target_academic_count: int
@@ -30,6 +34,29 @@ class DiscoveryCycleRead(ORMModel):
     error_message: str | None
     extra_metadata: dict[str, Any]
     created_at: datetime
+
+
+class CycleStatsRead(BaseModel):
+    """Real counters derived from persisted rows, never from UI constants."""
+
+    sources_total: int = 0
+    sources_processed: int = 0
+    opportunities_total: int = 0
+    topics_total: int = 0
+    topics_approved: int = 0
+    topics_pending: int = 0
+    selections_total: int = 0
+    content_total: int = 0
+    content_approved: int = 0
+    content_pending_review: int = 0
+    pending_actions: int = 0
+    progress_percent: int = 0
+    current_stage: str = "ورود منابع"
+    last_activity: datetime | None = None
+
+
+class CycleOverviewRead(DiscoveryCycleRead):
+    stats: CycleStatsRead = Field(default_factory=CycleStatsRead)
 
 
 class CategoryProgressRead(BaseModel):

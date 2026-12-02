@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import CategoryScope, get_category_scope, get_db
 from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.catalog import Category
+from app.models.discovery import DiscoveryCycle
 from app.schemas.common import Page
 from app.schemas.input_contract import InputContract, InputSourceIngestResponse
 from app.schemas.sources import (
@@ -87,6 +88,12 @@ def _attach(
 ) -> None:
     if submission is not None and source is not None:
         submissions.add_source(submission.id, source)
+        if submission.cycle_id is not None:
+            # A cycle-bound batch also attaches every successful item to the
+            # cycle so discovery sees the same source with priority 1.
+            from app.services.cycle_sources import CycleSourceService
+
+            CycleSourceService(submissions.db).attach_source(source, submission.cycle_id)
 
 
 @router.post("/web", response_model=InputSourceIngestResponse, status_code=201)
@@ -232,6 +239,8 @@ def create_submission(
     scope: ScopeDep,
 ) -> InputSubmissionRead:
     scope.assert_allowed(payload.category_id)
+    if payload.cycle_id is not None and submissions.db.get(DiscoveryCycle, payload.cycle_id) is None:
+        raise NotFoundError("Discovery cycle not found")
     category = _resolve_category(service, payload.category_id)
     submission = submissions.create(category, payload)
     return submissions.read(submission, contract_builder=service.build_contract)
@@ -242,6 +251,7 @@ def list_submissions(
     submissions: SubmissionDep,
     scope: ScopeDep,
     category_id: uuid.UUID | None = None,
+    cycle_id: uuid.UUID | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[InputSubmissionSummary]:
@@ -251,11 +261,17 @@ def list_submissions(
         rows, total = submissions.list(
             category_id=category_id,
             category_ids=scope.allowed_ids or [],
+            cycle_id=cycle_id,
             limit=limit,
             offset=offset,
         )
     else:
-        rows, total = submissions.list(category_id=category_id, limit=limit, offset=offset)
+        rows, total = submissions.list(
+            category_id=category_id,
+            cycle_id=cycle_id,
+            limit=limit,
+            offset=offset,
+        )
     return Page[InputSubmissionSummary](
         items=[submissions.summary(row) for row in rows],
         total=total,

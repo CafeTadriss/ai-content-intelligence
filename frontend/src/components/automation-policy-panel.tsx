@@ -18,7 +18,7 @@ const TRANSITION_ORDER = ["selections_to_generation", "generation_to_quality"] a
  * default. The human gates note comes from the API so the UI can never
  * accidentally imply that approvals or publishing may be automated.
  */
-export function AutomationPolicyPanel() {
+export function AutomationPolicyPanel({ readOnly = false }: { readOnly?: boolean }) {
   const resource = useResource<AutomationPolicies>("automation:policies", () =>
     apiGet<AutomationPolicies>("/automation-policies"),
   );
@@ -73,7 +73,7 @@ export function AutomationPolicyPanel() {
             <input
               type="checkbox"
               checked={policy.enabled}
-              disabled={busy === policy.transition}
+              disabled={readOnly || busy === policy.transition}
               onChange={() => toggle(policy)}
             />
             <span>

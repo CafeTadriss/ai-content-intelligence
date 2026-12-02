@@ -1,6 +1,6 @@
 # Implementation Status
 
-Date: 2026-12-01
+Date: 2026-12-02
 Branch: `integration/unified-product`
 Base: `main` at `0018698`
 State: **uncommitted**, not merged, not deployed.
@@ -20,6 +20,14 @@ State: **uncommitted**, not merged, not deployed.
 | Editorial QC | Done | `app/editorial-qc/page.tsx` |
 | User management page | Done | `app/users/page.tsx` + `components/user-management.tsx` |
 | Login restyle | Done | `app/login/page.tsx` + auth CSS |
+| Cycle identity + overview | Done | migrations `a3b4c5d6e7f8`, `b4c5d6e7f8a9`, `cycle_overview.py` |
+| Cycle workspace shell | Done | `cycle-workspace-header.tsx`, `cycle-tabs.tsx`, `cycles/[cycleId]/page.tsx` |
+| Cycle management list | Done | `app/cycles/page.tsx` on `/cycles/overview` |
+| Cycle multi-source inputs | Done | `cycles/[cycleId]/inputs/page.tsx`, cycle-bound submissions |
+| Cycle opportunities | Done | `cycles/[cycleId]/opportunities/page.tsx`, `opportunity-card.tsx` |
+| Topic cards | Done | `cycles/[cycleId]/topics/page.tsx` |
+| Automation visibility | Done | monitoring + read-only policy panel for non-admins |
+| Header search removed / toasts top-left | Done | `header.tsx`, `globals.css` |
 | Blog covers + OG | Done | `lib/blog.ts`, `lib/types.ts`, blog pages, cover endpoint |
 | Docs | Done | `docs/integration/*` |
 | Automated checks | Green | 526 tests, ruff, tsc, build |

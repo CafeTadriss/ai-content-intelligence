@@ -65,6 +65,10 @@ class CycleSourceService:
     def _attach(self, outcome: IngestOutcome, cycle: DiscoveryCycle) -> InputSource:
         return self._attach_source(outcome.source, cycle)
 
+    def attach_source(self, source: InputSource, cycle_id: uuid.UUID) -> InputSource:
+        """Attach an already-persisted source (for example a batch item)."""
+        return self._attach_source(source, self._cycle(cycle_id))
+
     # -- manual (priority 1) ----------------------------------------------
 
     def add_manual(

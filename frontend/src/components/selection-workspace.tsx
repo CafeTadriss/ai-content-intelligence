@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
 import { apiGet, apiPost, apiPut, errorMessage } from "@/lib/api";
-import { faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import { faNumber, faPercent, labelOf, LONG_FORM_LABELS, STATUS_LABELS, statusTone, CATEGORY_LABELS } from "@/lib/format";
 import type { Page, Selection, SelectionValidation, Topic } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -56,10 +56,14 @@ export function SelectionWorkspace({
   const categoryNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const topic of topics.data?.items ?? []) {
-      if (!map.has(topic.category_slug)) map.set(topic.category_slug, topic.category_name);
+      if (!map.has(topic.category_slug)) {
+        map.set(topic.category_slug, CATEGORY_LABELS[topic.category_slug] ?? topic.category_name);
+      }
     }
     return map;
   }, [topics.data]);
+
+  const categoryLabel = (slug: string) => categoryNames.get(slug) ?? CATEGORY_LABELS[slug] ?? slug;
 
   const required = selection.data?.required ?? {};
   const requiredSlugs = Object.keys(required);
@@ -172,7 +176,7 @@ export function SelectionWorkspace({
           <p>
             انتخاب‌شده:{" "}
             {Object.entries(validation.selected)
-              .map(([slug, count]) => `${categoryNames.get(slug) ?? slug} ${faNumber(count)}`)
+              .map(([slug, count]) => `${categoryLabel(slug)} ${faNumber(count)}`)
               .join(" · ") || "—"}
           </p>
           {validation.errors.length > 0 ? <ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul> : null}
@@ -186,7 +190,7 @@ export function SelectionWorkspace({
             const done = (selectedCounts[slug] ?? 0) >= (required[slug] ?? 0) && (required[slug] ?? 0) > 0;
             return (
               <div className={done ? "approval-count is-done" : "approval-count"} key={slug}>
-                <span>{categoryNames.get(slug) ?? slug}</span>
+                <span>{categoryLabel(slug)}</span>
                 <strong>
                   {faNumber(selectedCounts[slug] ?? 0)} / {faNumber(required[slug] ?? 0)}
                 </strong>
@@ -230,7 +234,7 @@ export function SelectionWorkspace({
           {visibleSlugs.map((slug, index) => (
             <SelectionColumn
               key={slug}
-              title={categoryNames.get(slug) ?? slug}
+              title={categoryLabel(slug)}
               topics={(topics.data?.items ?? []).filter((topic) => topic.category_slug === slug)}
               selected={selected}
               onToggle={toggle}
@@ -250,11 +254,15 @@ export function SelectionWorkspace({
           </div>
           <div>
             <span className="muted small">پیشرفت</span>
-            <ProgressBar current={selected.size} total={requiredTotal || 1} tone={isComplete ? "green" : "amber"} />
+            {requiredTotal > 0 ? (
+              <ProgressBar current={selected.size} total={requiredTotal} tone={isComplete ? "green" : "amber"} />
+            ) : (
+              <span className="muted small">هدف انتخاب در تنظیمات نویسنده ثبت نشده است.</span>
+            )}
           </div>
           <div>
             <span className="muted small">درصد تکمیل</span>
-            <strong>{faPercent(selected.size, requiredTotal || 1)}</strong>
+            <strong>{requiredTotal > 0 ? faPercent(selected.size, requiredTotal) : "تنظیم نشده"}</strong>
           </div>
         </div>
       </SectionCard>
@@ -296,7 +304,7 @@ function SelectionColumn({
                 <span className="approval-title">{topic.title}</span>
                 <span className="approval-meta">
                   <span className="mono">امتیاز {faNumber(topic.overall_score.toFixed(1))}</span>
-                  <span>بلندمدت: {topic.long_form_suitability}</span>
+                  <span>بلندمدت: {labelOf(LONG_FORM_LABELS, topic.long_form_suitability)}</span>
                 </span>
               </span>
               <Badge tone={statusTone(topic.status)}>{labelOf(STATUS_LABELS, topic.status)}</Badge>
@@ -305,7 +313,11 @@ function SelectionColumn({
         })}
       </div>
       <div className="approval-foot">
-        <ProgressBar current={count} total={required || 1} tone={count === required && required > 0 ? "green" : "amber"} />
+        {required > 0 ? (
+          <ProgressBar current={count} total={required} tone={count === required ? "green" : "amber"} />
+        ) : (
+          <span className="muted small">هدف این دسته تنظیم نشده است.</span>
+        )}
       </div>
     </SectionCard>
   );

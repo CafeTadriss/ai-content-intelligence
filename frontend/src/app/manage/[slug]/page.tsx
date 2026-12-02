@@ -695,7 +695,11 @@ function ApprovalsTab({ category, cycle }: { category: Category; cycle: Cycle | 
                   <strong>{faNumber(approvals.data.rejected[slug] ?? 0)}</strong>
                 </div>
               </div>
-              <ProgressBar current={approved} total={required || 1} />
+              {required > 0 ? (
+                <ProgressBar current={approved} total={required} tone={approved >= required ? "green" : "amber"} />
+              ) : (
+                <span className="muted small">هدف تأیید این دسته در تنظیمات نویسنده ثبت نشده است.</span>
+              )}
               {rows.length === 0 ? (
                 <EmptyState title="تصمیمی برای این دسته ثبت نشده است." />
               ) : (

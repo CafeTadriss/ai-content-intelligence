@@ -1,4 +1,5 @@
 import { CycleTabs } from "@/components/cycle-tabs";
+import { CycleWorkspaceHeader } from "@/components/cycle-workspace-header";
 
 export default async function CycleLayout({
   children,
@@ -10,6 +11,7 @@ export default async function CycleLayout({
   const { cycleId } = await params;
   return (
     <>
+      <CycleWorkspaceHeader cycleId={cycleId} />
       <CycleTabs cycleId={cycleId} />
       {children}
     </>

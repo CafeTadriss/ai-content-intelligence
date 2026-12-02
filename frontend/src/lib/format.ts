@@ -51,11 +51,20 @@ export const STATUS_LABELS: Record<string, string> = {
   draft: "پیش‌نویس",
   submitted: "ثبت‌شده",
   cancelled: "لغو‌شده",
+  active: "فعال",
+  merged: "ادغام‌شده",
+  archived: "بایگانی‌شده",
 };
 
 export const CATEGORY_LABELS: Record<string, string> = {
   ai: "هوش مصنوعی",
   academic: "آکادمیک",
+};
+
+export const LONG_FORM_LABELS: Record<string, string> = {
+  high: "مناسب بلندمدت",
+  medium: "تا حدی مناسب",
+  low: "نامناسب بلندمدت",
 };
 
 export const DECISION_LABELS: Record<string, string> = {

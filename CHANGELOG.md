@@ -9,6 +9,51 @@ increments `MINOR`, and a fix or internal improvement increments `PATCH`.
 
 ## [Unreleased]
 
+### Added (2026-12-02 — content cycle workspace redesign, phases 1–2)
+
+- **Cycle identity**: `discovery_cycles.name` and `description` (migration
+  `a3b4c5d6e7f8`) with validation, so the workspace shows a real cycle name
+  instead of a date-only identifier.
+- **Real cycle overview**: `CycleOverviewService` + `GET /cycles/overview` and
+  `GET /cycles/{id}/overview` derive sources, processed sources, opportunities,
+  topics, approvals, selections, content, pending human actions, stage and
+  progress from persisted rows. No percentage is invented.
+- **Cycle workspace shell**: shared `CycleWorkspaceHeader` with real status,
+  stage, progress and the operations the backend supports; regrouped
+  `CycleTabs`; new `/cycles/[cycleId]` overview with a real pipeline, KPIs,
+  pending actions and recent workflow activity.
+- **Cycle management list**: `/cycles` now has real summary counters, search,
+  status and time filters, a create form (name/description + read-only writer
+  settings), and rich real-data cards.
+- **Cycle-bound multi-source input**: `input_submissions.cycle_id` (migration
+  `b4c5d6e7f8a9`), `cycle_id` on submission create/list, and automatic
+  attachment of every successful batch item to the cycle as priority-1 manual
+  sources. New `/cycles/[cycleId]/inputs` page reuses `SubmissionComposer`.
+- **Cycle opportunities**: new `/cycles/[cycleId]/opportunities` page with real
+  cluster cards, score breakdown, member sources, and admin-only merge/split.
+- **Topic cards**: `/cycles/[cycleId]/topics` rebuilt around real score
+  breakdowns, long-form suitability, filters and summary counters.
+- **Automation visibility**: monitoring now shows automation policies read-only
+  for non-admins; toggling remains admin-only.
+- **Tests**: `tests/test_cycle_overview.py` covers naming, counters, cycle-bound
+  submissions and unknown-cycle rejection (531 tests total).
+- **Docs**: `docs/integration/ux-redesign-audit.md` tracks phase status.
+
+### Changed (2026-12-02 — content cycle workspace redesign, phases 1–2)
+
+- Removed the header search bar and command palette; the header keeps
+  notifications, theme and session controls.
+- Toasts now appear at the physical top-left with an upward entry animation.
+- Selection/approval progress only renders a target when the writer settings
+  actually define one; otherwise the UI shows «تنظیم نشده» instead of a
+  fabricated denominator. The category workspace (`/manage/[slug]`) follows the
+  same rule, removing the last fallback denominator.
+- Category names in approvals, selections, topics and opportunities always use
+  the Persian labels, including target categories that have no discovered topic
+  yet, so raw slugs never reach the UI.
+- Long-form suitability (`high`/`medium`/`low`) is rendered with Persian labels
+  in approvals, selections, topic detail and opportunity members.
+
 ### Added (2026-12-01 — unified UI/UX integration)
 
 - **Multi-source input submissions**: `InputSubmission` +

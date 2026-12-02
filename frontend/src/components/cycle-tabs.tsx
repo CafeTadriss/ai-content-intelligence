@@ -14,18 +14,24 @@ interface StageGroup {
 }
 
 // The routes are unchanged (bookmarks keep working); the grouping only makes
-// the pipeline stages legible: input/discovery → curation → production → publish.
+// the pipeline stages legible: overview → input/discovery → curation →
+// production → monitoring.
 const GROUPS: StageGroup[] = [
+  {
+    title: "نمای کلی",
+    links: [{ suffix: "", label: "نمای کلی" }],
+  },
   {
     title: "ورودی و کشف",
     links: [
-      { suffix: "discovery", label: "کشف موضوع" },
-      { suffix: "monitoring", label: "پایش" },
+      { suffix: "inputs", label: "ورود منابع" },
+      { suffix: "discovery", label: "کشف خودکار" },
     ],
   },
   {
     title: "گزینش",
     links: [
+      { suffix: "opportunities", label: "فرصت‌ها" },
       { suffix: "topics", label: "موضوعات" },
       { suffix: "approvals", label: "تأیید موضوعات" },
       { suffix: "selections/reels", label: "انتخاب ریلز" },
@@ -40,11 +46,17 @@ const GROUPS: StageGroup[] = [
       { suffix: "quality", label: "کنترل کیفیت" },
     ],
   },
+  {
+    title: "پایش",
+    links: [{ suffix: "monitoring", label: "پایش فرآیند" }],
+  },
 ];
 
 export function CycleTabs({ cycleId }: { cycleId: string }) {
   const pathname = usePathname();
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const base = `/cycles/${cycleId}`;
+  const isActive = (href: string) =>
+    href === base ? pathname === base : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <nav className="cycle-tabs" aria-label="مراحل چرخه">
@@ -52,11 +64,11 @@ export function CycleTabs({ cycleId }: { cycleId: string }) {
         <div className="cycle-tab-group" role="group" aria-label={group.title} key={group.title}>
           <span className="cycle-tab-group-label">{group.title}</span>
           {group.links.map((link) => {
-            const href = `/cycles/${cycleId}/${link.suffix}`;
+            const href = link.suffix ? `${base}/${link.suffix}` : base;
             const active = isActive(href);
             return (
               <Link
-                key={link.suffix}
+                key={link.suffix || "overview"}
                 href={href}
                 className={active ? "cycle-tab is-active" : "cycle-tab"}
                 aria-current={active ? "page" : undefined}

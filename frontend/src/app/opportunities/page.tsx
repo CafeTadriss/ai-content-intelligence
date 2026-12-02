@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
-import { faDate, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import { faDate, faNumber, labelOf, LONG_FORM_LABELS, STATUS_LABELS, statusTone } from "@/lib/format";
 import type { Cycle, Opportunity, Page } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -311,7 +311,7 @@ function OpportunitiesWorkspace({
                           <div className="header-actions">
                             <Badge tone={statusTone(member.status)}>{labelOf(STATUS_LABELS, member.status)}</Badge>
                             {member.keyword ? <span className="tiny muted">کلیدواژه: {member.keyword}</span> : null}
-                            <span className="tiny muted">بلندمدت: {member.long_form_suitability}</span>
+                            <span className="tiny muted">بلندمدت: {labelOf(LONG_FORM_LABELS, member.long_form_suitability)}</span>
                           </div>
                           {member.sources.length > 0 ? (
                             <ul className="source-links">

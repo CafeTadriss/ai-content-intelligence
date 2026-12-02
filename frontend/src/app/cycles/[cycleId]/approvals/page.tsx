@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Badge, Card, EmptyState, ErrorState, Field, InlineAlert, LoadingBlock, PageHeader, ProgressBar, SectionCard } from "@/components/ui";
 import { OriginBadge, topicOrigin } from "@/components/origin-badge";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
-import { faNumber, faPercent, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import { faNumber, faPercent, labelOf, LONG_FORM_LABELS, STATUS_LABELS, statusTone, CATEGORY_LABELS } from "@/lib/format";
 import type { ApprovalStatus, ApprovalSubmitResponse, ApprovalValidation, Page, Topic } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -56,10 +56,16 @@ export default function ApprovalsPage() {
   const categoryNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const topic of topics.data?.items ?? []) {
-      if (!map.has(topic.category_slug)) map.set(topic.category_slug, topic.category_name);
+      if (!map.has(topic.category_slug)) {
+        map.set(topic.category_slug, CATEGORY_LABELS[topic.category_slug] ?? topic.category_name);
+      }
     }
     return map;
   }, [topics.data]);
+
+  // Targets can name a category that has no discovered topic yet, so fall back
+  // to the shared Persian labels before ever showing a raw slug.
+  const categoryLabel = (slug: string) => categoryNames.get(slug) ?? CATEGORY_LABELS[slug] ?? slug;
 
   const required = status.data?.required ?? {};
   const requiredSlugs = Object.keys(required);
@@ -155,7 +161,7 @@ export default function ApprovalsPage() {
         subtitle={
           requiredTotal > 0
             ? `هدف تأیید هر دسته: ${requiredSlugs
-                .map((slug) => `${categoryNames.get(slug) ?? slug} ${faNumber(required[slug] ?? 0)}`)
+                .map((slug) => `${categoryLabel(slug)} ${faNumber(required[slug] ?? 0)}`)
                 .join(" · ")}. اهداف راهنمای تحریریه‌اند؛ حداقل یک موضوع برای ثبت لازم است.`
             : "تعداد هدف تأیید از تنظیمات خوانده می‌شود."
         }
@@ -175,7 +181,7 @@ export default function ApprovalsPage() {
             const done = (selectedCounts[slug] ?? 0) >= (required[slug] ?? 0) && (required[slug] ?? 0) > 0;
             return (
               <div className={done ? "approval-count is-done" : "approval-count"} key={slug}>
-                <span>{categoryNames.get(slug) ?? slug}</span>
+                <span>{categoryLabel(slug)}</span>
                 <strong>
                   {faNumber(selectedCounts[slug] ?? 0)} / {faNumber(required[slug] ?? 0)}
                 </strong>
@@ -205,7 +211,7 @@ export default function ApprovalsPage() {
           <p>
             تأییدشده:{" "}
             {Object.entries(validation.approved)
-              .map(([slug, count]) => `${categoryNames.get(slug) ?? slug} ${faNumber(count)}`)
+              .map(([slug, count]) => `${categoryLabel(slug)} ${faNumber(count)}`)
               .join(" · ") || "—"}
           </p>
           {validation.errors.length > 0 ? (
@@ -225,7 +231,11 @@ export default function ApprovalsPage() {
           </label>
           <div className="filter-note">
             <span className="muted small">انتخاب‌شده‌ها با رنگ سبز مشخص می‌شوند.</span>
-            <ProgressBar current={selected.size} total={requiredTotal} tone={isValid ? "green" : "amber"} />
+            {requiredTotal > 0 ? (
+              <ProgressBar current={selected.size} total={requiredTotal} tone={isValid ? "green" : "amber"} />
+            ) : (
+              <span className="muted small">هدف تأیید در تنظیمات نویسنده ثبت نشده است.</span>
+            )}
           </div>
         </div>
       </Card>
@@ -248,7 +258,7 @@ export default function ApprovalsPage() {
             return (
               <ApprovalColumn
                 key={slug}
-                title={categoryNames.get(slug) ?? slug}
+                title={categoryLabel(slug)}
                 description={`${faNumber(required[slug] ?? 0)} موضوع هدف`}
                 topics={slugTopics}
                 selected={selected}
@@ -299,7 +309,7 @@ function ApprovalColumn({
                 <span className="approval-title">{topic.title}</span>
                 <span className="approval-meta">
                   <span className="mono">امتیاز {faNumber(topic.overall_score.toFixed(1))}</span>
-                  <span>بلندمدت: {topic.long_form_suitability}</span>
+                  <span>بلندمدت: {labelOf(LONG_FORM_LABELS, topic.long_form_suitability)}</span>
                   <OriginBadge provider={topicOrigin(topic)} />
                   <Link
                     href={`/cycles/${topic.discovery_cycle_id}/topics/${topic.id}`}
@@ -317,8 +327,14 @@ function ApprovalColumn({
         })}
       </div>
       <div className="approval-foot">
-        <ProgressBar current={selectedCount} total={required || 1} tone={selectedCount === required && required > 0 ? "green" : "amber"} />
-        <span className="muted small">{faPercent(selectedCount, required || 1)} از هدف تأیید</span>
+        {required > 0 ? (
+          <ProgressBar current={selectedCount} total={required} tone={selectedCount === required ? "green" : "amber"} />
+        ) : (
+          <span className="muted small">هدف این دسته تنظیم نشده است.</span>
+        )}
+        <span className="muted small">
+          {required > 0 ? `${faPercent(selectedCount, required)} از هدف تأیید` : "بدون هدف تعیین‌شده"}
+        </span>
       </div>
     </SectionCard>
   );

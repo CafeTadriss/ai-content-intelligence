@@ -15,12 +15,14 @@ from app.models.enums import WorkflowType
 from app.repositories.discovery import DiscoveryCycleRepository, TopicRepository
 from app.schemas.common import Page
 from app.schemas.discovery import (
+    CycleOverviewRead,
     DiscoveryCycleCreate,
     DiscoveryCycleRead,
     DiscoveryProgressRead,
     TopicRead,
 )
 from app.schemas.workflows import WorkflowStartResponse
+from app.services.cycle_overview import CycleOverviewService
 from app.services.discovery import DiscoveryService
 from app.services.dispatch import dispatch_workflow
 from app.services.workflows import WorkflowService
@@ -61,6 +63,13 @@ def _discovery_service(db: Annotated[Session, Depends(get_db)]) -> DiscoveryServ
 DiscoveryServiceDep = Annotated[DiscoveryService, Depends(_discovery_service)]
 
 
+def _overview_service(db: Annotated[Session, Depends(get_db)]) -> CycleOverviewService:
+    return CycleOverviewService(db)
+
+
+OverviewDep = Annotated[CycleOverviewService, Depends(_overview_service)]
+
+
 @router.post("/cycles", response_model=DiscoveryCycleRead, status_code=201)
 def create_cycle(
     payload: DiscoveryCycleCreate,
@@ -80,6 +89,8 @@ def create_cycle(
     if payload.target_academic_count:
         targets["academic"] = payload.target_academic_count
     cycle = DiscoveryCycle(
+        name=(payload.name or "").strip() or None,
+        description=(payload.description or "").strip() or None,
         target_ai_count=targets.get("ai", runtime.get("discovery_target_ai")),
         target_academic_count=targets.get("academic", runtime.get("discovery_target_academic")),
         category_targets=targets,
@@ -103,6 +114,25 @@ def list_cycles(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/cycles/overview", response_model=Page[CycleOverviewRead])
+def list_cycle_overviews(
+    overview: OverviewDep,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> Page[CycleOverviewRead]:
+    """Cycles plus real counters for the management list and cards."""
+    items, total = overview.list(limit=limit, offset=offset)
+    return Page[CycleOverviewRead](items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/cycles/{cycle_id}/overview", response_model=CycleOverviewRead)
+def get_cycle_overview(cycle_id: uuid.UUID, overview: OverviewDep) -> CycleOverviewRead:
+    item = overview.get(cycle_id)
+    if item is None:
+        raise NotFoundError("Discovery cycle not found")
+    return item
 
 
 @router.get("/cycles/{cycle_id}", response_model=DiscoveryCycleRead)

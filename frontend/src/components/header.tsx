@@ -1,18 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Bell,
   ChevronLeft,
-  Command,
   LogOut,
   Menu,
   Moon,
-  Search,
   ShieldCheck,
   Sun,
   UserRound,
@@ -56,26 +54,6 @@ const SECTION_LABELS: Array<[string, string]> = [
   ["/login", "ورود"],
 ];
 
-const SEARCHABLE = [
-  { href: "/", label: "داشبورد" },
-  { href: "/cycles", label: "چرخه‌های محتوا" },
-  { href: "/discovery", label: "کشف موضوعات" },
-  { href: "/sources", label: "منابع ورودی" },
-  { href: "/opportunities", label: "فرصت‌های محتوا" },
-  { href: "/inputs", label: "ورودی دستی چندمنبعی" },
-  { href: "/library", label: "کتابخانه محتوا" },
-  { href: "/research", label: "پژوهش‌ها" },
-  { href: "/visual-studio", label: "استودیو تصاویر" },
-  { href: "/editorial-qc", label: "بازبینی و کنترل کیفیت" },
-  { href: "/publishing", label: "مدیریت انتشار" },
-  { href: "/blog/studio", label: "استودیو بلاگ" },
-  { href: "/blog", label: "بلاگ عمومی" },
-  { href: "/categories", label: "دسته‌ها و کلیدواژه‌ها" },
-  { href: "/courses", label: "کاتالوگ دوره‌ها" },
-  { href: "/writer-config", label: "تنظیمات نویسندگان" },
-  { href: "/manage", label: "فضای کاری دسته‌ها" },
-];
-
 function currentSection(pathname: string): string {
   const match = SECTION_LABELS.find(([prefix]) =>
     prefix === "/" ? pathname === "/" : pathname === prefix || pathname.startsWith(`${prefix}/`),
@@ -85,34 +63,20 @@ function currentSection(pathname: string): string {
 
 export function Header() {
   const pathname = usePathname();
-  const router = useRouter();
   const { user, logout } = useAuth();
   const { theme, toggleTheme, openMobile } = useShell();
 
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionItem[]>([]);
   const [attentionLoading, setAttentionLoading] = useState(false);
   const [attentionError, setAttentionError] = useState<string | null>(null);
-  const searchInput = useRef<HTMLInputElement | null>(null);
 
   const section = currentSection(pathname);
-  const searchResults = useMemo(() => {
-    const value = query.trim();
-    if (!value) return SEARCHABLE.slice(0, 7);
-    return SEARCHABLE.filter((item) => item.label.includes(value));
-  }, [query]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen(true);
-      }
       if (event.key === "Escape") {
-        setSearchOpen(false);
         setProfileOpen(false);
         setNotificationsOpen(false);
       }
@@ -120,13 +84,6 @@ export function Header() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  useEffect(() => {
-    if (searchOpen) {
-      const timer = window.setTimeout(() => searchInput.current?.focus(), 20);
-      return () => window.clearTimeout(timer);
-    }
-  }, [searchOpen]);
 
   const loadAttention = useCallback(async () => {
     setAttentionLoading(true);
@@ -214,14 +171,6 @@ export function Header() {
       </div>
 
       <div className="header-end">
-        <button type="button" className="header-search" onClick={() => setSearchOpen(true)} aria-label="جستجو در صفحه‌ها">
-          <Search size={15} aria-hidden="true" />
-          <span>جستجو در بخش‌ها…</span>
-          <kbd>
-            <Command size={11} aria-hidden="true" />K
-          </kbd>
-        </button>
-
         <button
           type="button"
           className="icon-button"
@@ -321,53 +270,6 @@ export function Header() {
           ) : null}
         </div>
       </div>
-
-      {searchOpen ? (
-        <div className="command-overlay" role="presentation" onMouseDown={() => setSearchOpen(false)}>
-          <div
-            className="command-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label="جستجو در بخش‌ها"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="command-input-row">
-              <Search size={17} aria-hidden="true" />
-              <input
-                ref={searchInput}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="نام بخش را بنویسید…"
-                aria-label="جستجو در بخش‌ها"
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && searchResults[0]) {
-                    setSearchOpen(false);
-                    router.push(searchResults[0].href);
-                  }
-                }}
-              />
-              <kbd>ESC</kbd>
-            </div>
-            <div className="command-list">
-              {searchResults.length === 0 ? <p className="command-empty">بخشی با این نام پیدا نشد.</p> : null}
-              {searchResults.map((item) => (
-                <button
-                  key={item.href}
-                  type="button"
-                  className="command-item"
-                  onClick={() => {
-                    setSearchOpen(false);
-                    router.push(item.href);
-                  }}
-                >
-                  <span>{item.label}</span>
-                  <small dir="ltr">{item.href}</small>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      ) : null}
     </header>
   );
 }
