@@ -136,7 +136,7 @@ function OpportunitiesWorkspace({
   return (
     <>
       <PageHeader
-        eyebrow="CONTENT OPPORTUNITIES"
+        eyebrow="فرصت‌های محتوا"
         title="فرصت‌های محتوا"
         subtitle="خوشه‌های موضوعی با امتیاز ترکیبی، تنوع منبع و اعضای قابل بررسی."
         actions={

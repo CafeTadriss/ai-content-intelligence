@@ -13,7 +13,11 @@ from app.schemas.workflows import WorkflowRead
 
 
 class CitedStatement(BaseModel):
-    statement: str = Field(min_length=5, max_length=1500)
+    # Caps are sized so the largest permitted brief still fits the
+    # ``research_brief_max_output_tokens`` budget: 12+12 statements of 1500
+    # characters cannot fit any reasonable output budget and made the model
+    # truncate mid-JSON (finish_reason=length) — the main research failure mode.
+    statement: str = Field(min_length=5, max_length=400)
     source_indexes: list[int] = Field(min_length=1, max_length=10)
 
     @field_validator("source_indexes")
@@ -33,16 +37,16 @@ class ResearchStatistic(CitedStatement):
 class ResearchBriefDraft(BaseModel):
     """Structured output returned by the research LLM prompt."""
 
-    summary: str = Field(min_length=20, max_length=3000)
-    why_matters: str = Field(min_length=10, max_length=2000)
-    key_facts: list[CitedStatement] = Field(min_length=2, max_length=12)
-    claims: list[CitedStatement] = Field(min_length=1, max_length=12)
-    evidence: list[CitedStatement] = Field(min_length=1, max_length=12)
-    examples: list[CitedStatement] = Field(default_factory=list, max_length=8)
-    statistics: list[ResearchStatistic] = Field(default_factory=list, max_length=8)
-    audience_questions: list[str] = Field(min_length=2, max_length=10)
-    content_angle: str = Field(min_length=10, max_length=1500)
-    suggested_cta: str = Field(min_length=3, max_length=500)
+    summary: str = Field(min_length=20, max_length=2000)
+    why_matters: str = Field(min_length=10, max_length=1200)
+    key_facts: list[CitedStatement] = Field(min_length=2, max_length=8)
+    claims: list[CitedStatement] = Field(min_length=1, max_length=6)
+    evidence: list[CitedStatement] = Field(min_length=1, max_length=6)
+    examples: list[CitedStatement] = Field(default_factory=list, max_length=4)
+    statistics: list[ResearchStatistic] = Field(default_factory=list, max_length=6)
+    audience_questions: list[str] = Field(min_length=2, max_length=6)
+    content_angle: str = Field(min_length=10, max_length=600)
+    suggested_cta: str = Field(min_length=3, max_length=300)
 
 
 class ResearchSourceRead(ORMModel):

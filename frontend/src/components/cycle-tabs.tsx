@@ -10,27 +10,22 @@ interface StageLink {
 
 interface StageGroup {
   title: string;
+  /** When set, the whole group points at a global route instead of a cycle tab. */
+  external?: string;
   links: StageLink[];
 }
 
-// The routes are unchanged (bookmarks keep working); the grouping only makes
-// the pipeline stages legible: overview → input/discovery → curation →
-// production → monitoring.
+// Six legible work areas. Every existing cycle route is preserved so old
+// bookmarks keep working; only the grouping/order changed.
 const GROUPS: StageGroup[] = [
   {
     title: "نمای کلی",
     links: [{ suffix: "", label: "نمای کلی" }],
   },
   {
-    title: "ورودی و کشف",
+    title: "مدیریت موضوعات",
     links: [
-      { suffix: "inputs", label: "ورود منابع" },
       { suffix: "discovery", label: "کشف خودکار" },
-    ],
-  },
-  {
-    title: "گزینش",
-    links: [
       { suffix: "opportunities", label: "فرصت‌ها" },
       { suffix: "topics", label: "موضوعات" },
       { suffix: "approvals", label: "تأیید موضوعات" },
@@ -39,16 +34,25 @@ const GROUPS: StageGroup[] = [
     ],
   },
   {
-    title: "تولید",
+    title: "ورودی دستی",
+    links: [{ suffix: "inputs", label: "ورود منابع" }],
+  },
+  {
+    title: "پایش",
+    links: [{ suffix: "monitoring", label: "پایش فرآیند" }],
+  },
+  {
+    title: "انتشار",
+    external: "/publishing",
+    links: [],
+  },
+  {
+    title: "خروجی نهایی",
     links: [
       { suffix: "research", label: "پژوهش" },
       { suffix: "content", label: "بسته‌های محتوا" },
       { suffix: "quality", label: "کنترل کیفیت" },
     ],
-  },
-  {
-    title: "پایش",
-    links: [{ suffix: "monitoring", label: "پایش فرآیند" }],
   },
 ];
 
@@ -63,6 +67,15 @@ export function CycleTabs({ cycleId }: { cycleId: string }) {
       {GROUPS.map((group) => (
         <div className="cycle-tab-group" role="group" aria-label={group.title} key={group.title}>
           <span className="cycle-tab-group-label">{group.title}</span>
+          {group.external ? (
+            <Link
+              href={group.external}
+              className={pathname.startsWith("/publishing") ? "cycle-tab is-active" : "cycle-tab"}
+              aria-current={pathname.startsWith("/publishing") ? "page" : undefined}
+            >
+              وضعیت انتشار
+            </Link>
+          ) : null}
           {group.links.map((link) => {
             const href = link.suffix ? `${base}/${link.suffix}` : base;
             const active = isActive(href);
@@ -79,12 +92,6 @@ export function CycleTabs({ cycleId }: { cycleId: string }) {
           })}
         </div>
       ))}
-      <div className="cycle-tab-group" role="group" aria-label="انتشار">
-        <span className="cycle-tab-group-label">انتشار</span>
-        <Link href="/publishing" className="cycle-tab">
-          وضعیت انتشار
-        </Link>
-      </div>
     </nav>
   );
 }

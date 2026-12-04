@@ -9,11 +9,11 @@ import {
   Layers,
   Search,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
 } from "lucide-react";
 
 import { OriginBadge, topicOrigin } from "@/components/origin-badge";
+import { channelsLabel, TopicDecisionButtons } from "@/components/topic-decisions";
 import {
   Badge,
   EmptyState,
@@ -115,7 +115,7 @@ export default function TopicsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="DISCOVERED TOPICS"
+        eyebrow="موضوعات کشف‌شده"
         title="موضوعات کشف‌شده"
         subtitle="امتیاز تفصیلی، دلیل پیشنهاد، مناسب‌بودن برای محتوای بلند و منابع هر کاندید — همه از داده ذخیره‌شده."
         actions={
@@ -235,7 +235,7 @@ export default function TopicsPage() {
       {filtered.length > 0 ? (
         <div className="topic-grid">
           {filtered.map((topic) => (
-            <TopicCard key={topic.id} topic={topic} cycleId={cycleId} />
+            <TopicCard key={topic.id} topic={topic} cycleId={cycleId} onChanged={topics.reload} />
           ))}
         </div>
       ) : null}
@@ -243,7 +243,15 @@ export default function TopicsPage() {
   );
 }
 
-function TopicCard({ topic, cycleId }: { topic: Topic; cycleId: string }) {
+function TopicCard({
+  topic,
+  cycleId,
+  onChanged,
+}: {
+  topic: Topic;
+  cycleId: string;
+  onChanged?: () => void;
+}) {
   const scores = Object.entries(topic.scores ?? {})
     .filter(([, value]) => Number.isFinite(Number(value)))
     .slice(0, 4);
@@ -297,6 +305,7 @@ function TopicCard({ topic, cycleId }: { topic: Topic; cycleId: string }) {
           <Layers size={12} aria-hidden="true" /> {faNumber(topic.sources.length)} منبع
         </span>
         {topic.original_keyword ? <span className="tiny muted">کلیدواژه: {topic.original_keyword}</span> : null}
+        <span className="tiny muted">کانال‌ها: {channelsLabel(topic.selected_channels)}</span>
         {approved ? (
           <span className="tone-green tiny">
             <CheckCircle2 size={12} aria-hidden="true" /> تأییدشده
@@ -310,16 +319,12 @@ function TopicCard({ topic, cycleId }: { topic: Topic; cycleId: string }) {
 
       <div className="topic-actions">
         <Link className="button button-ghost button-small" href={`/cycles/${cycleId}/topics/${topic.id}`}>
-          <Sparkles size={13} aria-hidden="true" />
-          جزئیات و منابع
+          جزئیات، منابع و انتخاب کانال
+          <ArrowLeft size={13} aria-hidden="true" />
         </Link>
-        {!approved ? (
-          <Link className="button button-small" href={`/cycles/${cycleId}/approvals`}>
-            بررسی در تأییدها
-            <ArrowLeft size={13} aria-hidden="true" />
-          </Link>
-        ) : null}
       </div>
+
+      <TopicDecisionButtons cycleId={cycleId} topic={topic} onChanged={onChanged} compact />
     </article>
   );
 }

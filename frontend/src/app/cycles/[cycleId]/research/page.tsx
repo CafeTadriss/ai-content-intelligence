@@ -36,7 +36,7 @@ const VALIDATION_LABELS: Record<string, { label: string; tone: "green" | "amber"
 
 function validationBadge(status: string | undefined) {
   if (!status) return null;
-  const meta = VALIDATION_LABELS[status] ?? { label: status, tone: "neutral" as const };
+  const meta = VALIDATION_LABELS[status] ?? { label: "نامشخص", tone: "neutral" as const };
   return <Badge tone={meta.tone}>{meta.label}</Badge>;
 }
 
@@ -243,6 +243,9 @@ export default function ResearchPage() {
                         {labelOf(CATEGORY_LABELS, topic.category_slug)} · {faNumber(topic.source_count)} منبع
                         {topic.brief_version ? ` · نسخه ${faNumber(topic.brief_version)}` : ""}
                       </span>
+                      {topic.status === "failed" && topic.error_message ? (
+                        <span className="tiny muted clamp-2" title={topic.error_message}>{topic.error_message}</span>
+                      ) : null}
                     </div>
                     <Badge tone={statusTone(topic.status)}>{labelOf(STATUS_LABELS, topic.status)}</Badge>
                   </div>

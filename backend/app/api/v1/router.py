@@ -17,6 +17,7 @@ from app.api.v1 import (
     inputs,
     keywords,
     monitoring,
+    notifications,
     opportunities,
     publishing,
     research,
@@ -36,6 +37,7 @@ api_router.include_router(courses.router)
 api_router.include_router(discovery.router)
 api_router.include_router(cycle_sources.router)
 api_router.include_router(monitoring.router)
+api_router.include_router(notifications.router)
 api_router.include_router(tools.router)
 api_router.include_router(workflows.router)
 api_router.include_router(inputs.router)

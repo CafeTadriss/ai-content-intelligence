@@ -18,9 +18,10 @@ import {
 
 import { useAuth } from "@/components/auth-provider";
 import { useShell } from "@/components/shell-provider";
-import { apiGet, errorMessage } from "@/lib/api";
+import { apiGet, apiPost, errorMessage } from "@/lib/api";
 import { roleLabel } from "@/lib/auth";
-import { faNumber } from "@/lib/format";
+import { faDate, faNumber } from "@/lib/format";
+import type { Notification, NotificationList, ReadAllResult, UnreadCount } from "@/lib/types";
 
 interface AttentionItem {
   id: string;
@@ -71,6 +72,9 @@ export function Header() {
   const [attention, setAttention] = useState<AttentionItem[]>([]);
   const [attentionLoading, setAttentionLoading] = useState(false);
   const [attentionError, setAttentionError] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationUnread, setNotificationUnread] = useState(0);
+  const [markingAll, setMarkingAll] = useState(false);
 
   const section = currentSection(pathname);
 
@@ -147,12 +151,67 @@ export function Header() {
     }
   }, []);
 
+  const loadNotifications = useCallback(async () => {
+    try {
+      const [list, count] = await Promise.all([
+        apiGet<NotificationList>("/notifications", { limit: 12 }),
+        apiGet<UnreadCount>("/notifications/unread-count"),
+      ]);
+      setNotifications(list.items);
+      setNotificationUnread(count.unread);
+    } catch {
+      // Notifications are best-effort: an API hiccup must not break the shell.
+      setNotifications([]);
+      setNotificationUnread(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+    const timer = window.setInterval(() => void loadNotifications(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadNotifications]);
+
   useEffect(() => {
     if (!notificationsOpen) return;
     void loadAttention();
-  }, [notificationsOpen, loadAttention]);
+    void loadNotifications();
+  }, [notificationsOpen, loadAttention, loadNotifications]);
 
-  const unread = attention.reduce((sum, item) => sum + item.count, 0);
+  async function markAllRead() {
+    if (markingAll || notificationUnread === 0) return;
+    setMarkingAll(true);
+    try {
+      const result = await apiPost<ReadAllResult>("/notifications/read-all");
+      setNotificationUnread(result.unread);
+      setNotifications((current) =>
+        current.map((item) =>
+          item.read_at ? item : { ...item, read_at: new Date().toISOString() },
+        ),
+      );
+    } catch {
+      // Leave state untouched; the next poll will reconcile.
+    } finally {
+      setMarkingAll(false);
+    }
+  }
+
+  async function markRead(notification: Notification) {
+    if (notification.read_at) return;
+    setNotifications((current) =>
+      current.map((item) =>
+        item.id === notification.id ? { ...item, read_at: new Date().toISOString() } : item,
+      ),
+    );
+    setNotificationUnread((current) => Math.max(0, current - 1));
+    try {
+      await apiPost(`/notifications/${notification.id}/read`);
+    } catch {
+      // Reconciliation happens on the next poll.
+    }
+  }
+
+  const unread = notificationUnread;
 
   return (
     <header className="app-header">
@@ -193,8 +252,64 @@ export function Header() {
             {unread > 0 ? <span className="header-badge">{faNumber(unread)}</span> : null}
           </button>
           {notificationsOpen ? (
-            <div className="header-popover" role="dialog" aria-label="موارد نیازمند اقدام">
-              <div className="header-popover-head">
+            <div className="header-popover" role="dialog" aria-label="اعلان‌ها و موارد نیازمند اقدام">
+              <div className="header-popover-head header-popover-head-row">
+                <strong>اعلان‌ها</strong>
+                {notificationUnread > 0 ? (
+                  <button
+                    type="button"
+                    className="link-button small"
+                    onClick={markAllRead}
+                    disabled={markingAll}
+                  >
+                    {markingAll ? "در حال ثبت…" : "خواندن همه"}
+                  </button>
+                ) : (
+                  <span className="muted small">همه خوانده شده</span>
+                )}
+              </div>
+              {notifications.length === 0 ? (
+                <p className="header-popover-empty">اعلان تازه‌ای ندارید.</p>
+              ) : null}
+              {notifications.map((item) => {
+                const content = (
+                  <>
+                    <span className={`header-attention-icon tone-${item.read_at ? "neutral" : "warning"}`}>
+                      <Bell size={15} aria-hidden="true" />
+                    </span>
+                    <span>
+                      <strong>{item.title}</strong>
+                      {item.body ? <small>{item.body}</small> : null}
+                      <small className="muted">{faDate(item.created_at)}</small>
+                    </span>
+                    {!item.read_at ? <span className="notification-dot" aria-label="خوانده‌نشده" /> : null}
+                  </>
+                );
+                return item.link ? (
+                  <Link
+                    key={item.id}
+                    href={item.link}
+                    className={item.read_at ? "header-attention-row" : "header-attention-row is-unread"}
+                    onClick={() => {
+                      void markRead(item);
+                      setNotificationsOpen(false);
+                    }}
+                  >
+                    {content}
+                  </Link>
+                ) : (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={item.read_at ? "header-attention-row" : "header-attention-row is-unread"}
+                    onClick={() => void markRead(item)}
+                  >
+                    {content}
+                  </button>
+                );
+              })}
+
+              <div className="header-popover-head header-popover-subhead">
                 <strong>نیازمند اقدام</strong>
                 <span className="muted small">داده‌های واقعی سرور</span>
               </div>

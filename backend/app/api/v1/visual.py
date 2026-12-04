@@ -96,6 +96,10 @@ def _brief_read(brief) -> VisualBriefRead:
         approved_by=brief.approved_by,
         approved_at=brief.approved_at,
         guideline_id=brief.guideline_id,
+        generation_status=brief.generation_status,
+        generation_error=brief.generation_error,
+        generation_started_at=brief.generation_started_at,
+        generation_completed_at=brief.generation_completed_at,
         created_at=brief.created_at,
     )
 

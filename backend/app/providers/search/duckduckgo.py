@@ -28,6 +28,23 @@ _PERSIAN_REGION = "ir-fa"
 _PERSIAN_ACCEPT_LANGUAGE = "fa-IR,fa;q=0.9,en;q=0.6"
 _DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.8"
 
+# Sponsored entries (Bing ads surface through DuckDuckGo as ``/aclick``
+# redirects) are not organic results: fetching them yields ad/tracking pages
+# that poison research evidence, so they are dropped before callers see them.
+_AD_HOST_SUFFIXES = (
+    "bing.com/aclick",
+    "googleadservices.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+)
+
+
+def _is_ad_result(url: str) -> bool:
+    lowered = url.lower()
+    if "/aclick?" in lowered or "msclkid=" in lowered:
+        return True
+    return any(suffix in lowered for suffix in _AD_HOST_SUFFIXES)
+
 
 class DuckDuckGoSearchProvider:
     name = "duckduckgo"
@@ -110,6 +127,8 @@ class DuckDuckGoSearchProvider:
             title = str(item.get("title") or "").strip()
             if not url or not title:
                 continue
+            if _is_ad_result(url):
+                continue
             metadata = {key: value for key, value in item.items() if key not in {"href", "url", "title", "body"}}
             results.append(
                 SearchResult(
@@ -150,6 +169,8 @@ class DuckDuckGoSearchProvider:
             snippet_node = node.select_one(".result__snippet")
             snippet = snippet_node.get_text(" ", strip=True) if snippet_node else ""
             if not title or not href.startswith(("http://", "https://")):
+                continue
+            if _is_ad_result(href):
                 continue
             results.append(
                 SearchResult(

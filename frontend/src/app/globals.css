@@ -1177,6 +1177,18 @@ input[type="checkbox"] {
   font-size: 0.9rem;
 }
 
+.prose-list {
+  margin: 0.35rem 0 0;
+  padding-inline-start: 1.15rem;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.9;
+}
+
+.prose-list li {
+  margin-bottom: 0.25rem;
+}
+
 .json-block {
   margin: 0.5rem 0 0;
   padding: 0.75rem;
@@ -1207,6 +1219,51 @@ input[type="checkbox"] {
 
 .correction-box ul {
   margin: 0;
+}
+
+.issue-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.issue-checklist li label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.issue-checklist li input {
+  margin-top: 0.2rem;
+}
+
+.feedback-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.8;
+}
+
+.review-editor {
+  min-height: 22rem;
+  font-family: inherit;
+  line-height: 1.9;
+}
+
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.channel-card {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.85rem;
 }
 
 /* ---------- Cycle tabs ---------- */
@@ -2438,6 +2495,68 @@ button.cycle-tab {
   border-top: 1px dashed var(--divider-subtle);
 }
 
+.topic-decision {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--divider-subtle);
+}
+
+.topic-decision-hint {
+  margin: 0;
+  line-height: 1.8;
+}
+
+.topic-reject-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-muted);
+}
+
+.channel-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.channel-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.channel-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.channel-option:hover {
+  border-color: var(--accent);
+}
+
+.channel-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(56, 189, 248, 0.12));
+  color: var(--text-primary);
+}
+
+.channel-option input {
+  accent-color: var(--accent);
+}
+
 .flip-vertical {
   transform: rotate(180deg);
 }
@@ -2834,7 +2953,11 @@ button.cycle-tab {
 .research-topic-row > div {
   display: flex;
   flex-direction: column;
+  gap: 0.15rem;
   min-width: 0;
+}
+.research-topic-row .tiny {
+  line-height: 1.8;
 }
 
 .brief-list {
@@ -3247,6 +3370,23 @@ button.cycle-tab {
 }
 
 .automation-policy-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+}
+
+.automation-status-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  justify-content: space-between;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  border-radius: 0.6rem;
+}
+
+.automation-status-row > span {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -5523,6 +5663,12 @@ a:focus-visible {
   font-size: 0.84rem;
 }
 
+.header-popover-head-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .header-popover-empty {
   margin: 0;
   padding: 1rem 0.7rem;
@@ -5559,6 +5705,38 @@ a:focus-visible {
   font-size: 0.8rem;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+button.header-attention-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.header-attention-row.is-unread {
+  background: var(--bg-surface-hover);
+}
+
+.notification-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 0.35rem;
+  border-radius: 999px;
+  background: var(--accent, #2563eb);
+  align-self: start;
+}
+
+.header-popover-subhead {
+  margin-top: 0.35rem;
+  border-top: 1px solid var(--divider-subtle);
+}
+
+.header-popover {
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
 }
 
 .header-attention-icon {

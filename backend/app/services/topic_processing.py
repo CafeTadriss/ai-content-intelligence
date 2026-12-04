@@ -309,23 +309,23 @@ class TopicScoringService:
         matched_course: str | None,
     ) -> str:
         parts = [
-            f"Relevant to the category ({relevance:.0f}/100)",
-            f"educational value {educational:.0f}/100",
-            f"audience interest {audience:.0f}/100",
-            f"supported by {source_count} source(s)",
+            f"مرتبط با دسته‌ی محتوایی ({relevance:.0f} از ۱۰۰)",
+            f"ارزش آموزشی {educational:.0f} از ۱۰۰",
+            f"علاقه‌ی مخاطب {audience:.0f} از ۱۰۰",
+            f"پشتیبانی‌شده با {source_count} منبع",
         ]
         if matched_course:
-            parts.append(f"aligned with the course '{matched_course}' ({course:.0f}/100)")
-        return "; ".join(parts) + "."
+            parts.append(f"هم‌راستا با دوره‌ی «{matched_course}» ({course:.0f} از ۱۰۰)")
+        return "؛ ".join(parts) + "."
 
     @staticmethod
     def _content_angle(keyword: str, category_slug: str) -> str:
         if category_slug == "ai":
             return (
-                f"Explain {keyword} through one concrete workflow, a practical example, "
-                "and a clear limitation readers should know before trying it."
+                f"«{keyword}» را با یک گردش‌کار مشخص، یک مثال عملی و یک محدودیت روشن "
+                "که خواننده باید پیش از امتحان‌کردن بداند توضیح بده."
             )
         return (
-            f"Reframe {keyword} as an actionable study strategy, backed by evidence, "
-            "with one realistic student scenario and a small next step."
+            f"«{keyword}» را به‌عنوان یک راهبرد مطالعاتی قابل اجرا، همراه با شواهد، "
+            "یک سناریوی واقعی دانشجو و یک گام کوچک بعدی بازقالب‌بندی کن."
         )

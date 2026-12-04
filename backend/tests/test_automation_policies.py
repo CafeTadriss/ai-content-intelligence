@@ -1,10 +1,10 @@
-"""Phase 6: policy-driven orchestration — opt-in auto transitions + audit.
+"""Phase 6: policy-driven orchestration — automatic transitions + audit.
 
-Default (no ``automation_policies`` rows) is byte-identical to the
-pre-automation baseline: every stage is started by a human. Enabling a policy
-only removes a manual *start* click between two stages; the human gates
-(topic approval, selections, content review, publishing approval) are never
-automated. Every automatic transition writes an ``audit_events`` row with
+The product default is full automation of low-risk stage transitions: with no
+``automation_policies`` rows, the next mechanical stage starts once a human gate
+completes. An explicit row can disable one transition but the human gates (topic
+approval, selections, content review, publishing approval) are never automated.
+Every automatic transition writes an ``audit_events`` row with
 ``actor="system"``.
 """
 
@@ -94,19 +94,19 @@ def _transition_event(db: Session) -> AuditEvent | None:
 # ------------------------------------------------------------------ policy API
 
 
-def test_policies_default_to_disabled(client) -> None:
+def test_policies_default_to_enabled(client) -> None:
     response = client.get("/api/v1/automation-policies")
     assert response.status_code == 200, response.text
     payload = response.json()
     transitions = {row["transition"] for row in payload["policies"]}
     assert transitions == {"selections_to_generation", "generation_to_quality"}
-    assert all(row["enabled"] is False for row in payload["policies"])
+    assert all(row["enabled"] is True for row in payload["policies"])
     assert payload["human_gates_note"]
 
 
 def test_update_requires_admin(rbac_client) -> None:
     client, tokens, _ = rbac_client
-    body = {"policies": [{"transition": "generation_to_quality", "enabled": True}]}
+    body = {"policies": [{"transition": "generation_to_quality", "enabled": False}]}
 
     editor = client.put("/api/v1/automation-policies", json=body, headers=_headers(tokens["ai"]))
     assert editor.status_code == 403
@@ -117,8 +117,9 @@ def test_update_requires_admin(rbac_client) -> None:
     admin = client.put("/api/v1/automation-policies", json=body, headers=_headers(tokens["admin"]))
     assert admin.status_code == 200, admin.text
     by_transition = {row["transition"]: row for row in admin.json()["policies"]}
-    assert by_transition["generation_to_quality"]["enabled"] is True
-    assert by_transition["selections_to_generation"]["enabled"] is False
+    assert by_transition["generation_to_quality"]["enabled"] is False
+    # The absent row keeps the product default (enabled).
+    assert by_transition["selections_to_generation"]["enabled"] is True
 
 
 def test_unknown_transition_is_rejected(client) -> None:
@@ -127,18 +128,20 @@ def test_unknown_transition_is_rejected(client) -> None:
         json={"policies": [{"transition": "approve_everything", "enabled": True}]},
     )
     assert response.status_code == 422, response.text
-    assert client.get("/api/v1/automation-policies").json()["policies"][0]["enabled"] is False
+    assert client.get("/api/v1/automation-policies").json()["policies"][0]["enabled"] is True
 
 
 # ---------------------------------------------------- selections → generation
 
 
-def test_selections_auto_advance_disabled_by_default(db: Session, seeded) -> None:
+def test_selections_auto_advance_enabled_by_default(db: Session, seeded) -> None:
     cycle = _light_cycle(db)
 
-    assert WorkflowService(db).auto_advance_after_selections(cycle.id) is None
+    workflow = WorkflowService(db).auto_advance_after_selections(cycle.id)
+    assert workflow is not None
+    assert workflow.workflow_type == WorkflowType.CONTENT_GENERATION.value
     generator = select(WorkflowRun).where(WorkflowRun.workflow_type == WorkflowType.CONTENT_GENERATION.value)
-    assert db.scalar(generator) is None
+    assert len(list(db.scalars(generator))) == 1
 
 
 def test_selections_auto_advance_enqueues_and_audits(db: Session, seeded) -> None:
@@ -278,7 +281,17 @@ def test_submit_endpoint_auto_starts_generation_when_enabled(
 
     items = client.get(f"/api/v1/cycles/{cycle_id}/content/items", params={"limit": 50}).json()["items"]
     assert len(items) == 10
-    assert all(item["status"] == ContentItemStatus.GENERATED.value for item in items)
+    # Generation → quality is on by default, so items may already be checked or
+    # queued for review; the human review gate must still be untouched.
+    assert all(
+        item["status"]
+        in {
+            ContentItemStatus.GENERATED.value,
+            ContentItemStatus.QUALITY_CHECK.value,
+            ContentItemStatus.REVIEW.value,
+        }
+        for item in items
+    )
     assert all(item["status"] != ContentItemStatus.APPROVED.value for item in items)
 
     with SessionLocal() as event_db:
@@ -327,8 +340,10 @@ def test_auto_quality_after_generation_enabled(db: Session, seeded) -> None:
     assert item.status != ContentItemStatus.APPROVED.value
 
 
-def test_auto_quality_disabled_keeps_manual_start(db: Session, seeded) -> None:
+def test_auto_quality_can_be_disabled(db: Session, seeded) -> None:
     cycle = _light_cycle(db)
+    AutomationPolicyService(db).set_enabled("generation_to_quality", enabled=False, updated_by="test")
+    db.commit()
     RuntimeSettingsService(db).update_limits({"content_processes": 1})
     workflow = _pending_workflow(db, cycle.id, WorkflowType.CONTENT_GENERATION.value)
 
@@ -389,5 +404,5 @@ def test_policy_rows_are_admin_visible_after_update(db: Session, seeded, client)
     by_transition = {row["transition"]: row for row in payload["policies"]}
     assert by_transition["generation_to_quality"]["enabled"] is True
     assert by_transition["generation_to_quality"]["updated_by"] == "test"
-    assert by_transition["selections_to_generation"]["enabled"] is False
+    assert by_transition["selections_to_generation"]["enabled"] is True
     assert db.scalar(select(AutomationPolicy).where(AutomationPolicy.transition == "generation_to_quality")) is not None

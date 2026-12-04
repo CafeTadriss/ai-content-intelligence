@@ -19,7 +19,9 @@ import {
 import { apiGet, apiPost, apiPut, errorMessage } from "@/lib/api";
 import { faDate, faNumber } from "@/lib/format";
 import {
+  PUBLICATION_MODE_LABELS,
   PUBLISHING_JOB_LABELS,
+  type ChannelCapability,
   type PublishingJob,
   type PublishingJobDetail,
   type PublishingJobList,
@@ -32,6 +34,7 @@ import { useResource } from "@/lib/use-api";
 interface Candidate {
   id: string;
   title: string | null;
+  channel: string;
   topic_title: string;
   category_id: string | null;
   category_slug: string;
@@ -65,24 +68,43 @@ const BLOG_STATUS_TONES: Record<string, "neutral" | "amber" | "sky" | "green" | 
 };
 
 export default function PublishingPage() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [statusFilter, setStatusFilter] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [manualItem, setManualItem] = useState<Candidate | null>(null);
+  const [manualChannel, setManualChannel] = useState("");
+  const [manualReference, setManualReference] = useState("");
+  const [manualNote, setManualNote] = useState("");
 
   const actor = user?.username || user?.full_name || "editor";
-  // Publishing mutations are exclusive to the super admin. Content managers
-  // get the full read-only surface (policies, queue, previews, history).
-  const canManage = !user || user.is_admin;
+  // Backend guards are the source of truth; these flags only hide actions the
+  // caller cannot perform. Editors queue/cancel/retry, reviewers send, and only
+  // the super admin edits the policy matrix.
+  const canManagePolicy = can("publishing.manage");
+  const canEnqueue = can("content.manage");
+  const canSend = can("content.approve");
+  const canManualPublish = can("content.manage");
 
   const policies = useResource<PublishingPolicy[]>("publishing:policies", () =>
     apiGet<PublishingPolicy[]>("/publishing/policies"),
   );
+  const capabilities = useResource<ChannelCapability[]>("publishing:capabilities", () =>
+    apiGet<ChannelCapability[]>("/publishing/channels"),
+  );
   const candidates = useResource<Candidate[]>("publishing:candidates", () =>
     apiGet<Candidate[]>("/publishing/items/candidates"),
   );
+  const manualCandidates = useResource<Candidate[]>("publishing:manual-candidates", async () => {
+    const lists = await Promise.all(
+      ["instagram_reels", "youtube"].map((channel) =>
+        apiGet<Candidate[]>("/publishing/items/candidates", { channel, limit: 50 }),
+      ),
+    );
+    return lists.flat();
+  });
   const jobs = useResource<PublishingJobList>(`publishing:jobs:${statusFilter}`, () =>
     apiGet<PublishingJobList>("/publishing/jobs", { status: statusFilter || undefined, limit: 100 }),
   );
@@ -94,9 +116,13 @@ export default function PublishingPage() {
     apiGet<PublishingOverview>("/publishing/overview"),
   );
 
+  const manualCapabilities = (capabilities.data ?? []).filter((item) => item.delivery === "manual");
+
   function reloadAll() {
     policies.reload();
+    capabilities.reload();
     candidates.reload();
+    manualCandidates.reload();
     jobs.reload();
     detail.reload();
     overview.reload();
@@ -145,6 +171,29 @@ export default function PublishingPage() {
     );
   }
 
+  async function markPublished() {
+    if (!manualItem) return;
+    if (manualReference.trim().length < 3) {
+      setError("مرجع انتشار باید حداقل ۳ نویسه باشد.");
+      return;
+    }
+    await run(
+      `manual:${manualItem.id}`,
+      async () => {
+        await apiPost(`/publishing/items/${manualItem.id}/mark-published`, {
+          channel: manualItem.channel,
+          reference: manualReference.trim(),
+          actor,
+          note: manualNote.trim() || null,
+        });
+      },
+      `تحویل دستی «${manualItem.topic_title}» با مرجع ثبت شد.`,
+    );
+    setManualItem(null);
+    setManualReference("");
+    setManualNote("");
+  }
+
   async function jobAction(job: PublishingJob, action: string, label: string) {
     await run(
       `${action}:${job.id}`,
@@ -163,7 +212,7 @@ export default function PublishingPage() {
         title="مدیریت انتشار تلگرام و بلاگ"
         subtitle="سیاست انتشار هر دسته را تعیین کنید، محتوای تأییدشده را پیش‌نمایش و در صف ارسال قرار دهید؛ هر ارسال با شناسه پیام ثبت می‌شود. وضعیت بلاگ هم در همین صفحه است."
         actions={
-          canManage ? (
+          canManagePolicy ? (
             <div className="button-row">
               <button type="button" className="button button-ghost" onClick={processDue} disabled={busy !== null}>
                 پردازش صف سررسیده
@@ -257,10 +306,162 @@ export default function PublishingPage() {
         </SectionCard>
       ) : null}
 
-      {!canManage ? (
+      <SectionCard
+        title="کانال‌های انتشار"
+        description="این جدول مرز واقعی هر کانال را نشان می‌دهد: تلگرام و بلاگ ارسال/انتشار واقعی دارند؛ اینستاگرام و یوتیوب فقط با ثبت تحویل انسانی ثبت می‌شوند."
+      >
+        {capabilities.loading ? <LoadingBlock label="در حال خواندن کانال‌ها…" /> : null}
+        {capabilities.error ? <ErrorState message={capabilities.error} retry={capabilities.reload} /> : null}
+        {capabilities.data ? (
+          <div className="channel-grid">
+            {capabilities.data.map((item) => (
+              <Card as="article" key={item.channel} className="channel-card">
+                <div className="inline-between">
+                  <strong>{item.label_fa}</strong>
+                  <Badge
+                    tone={
+                      item.delivery === "automatic"
+                        ? "green"
+                        : item.delivery === "editorial"
+                          ? "sky"
+                          : "violet"
+                    }
+                  >
+                    {item.delivery === "automatic"
+                      ? "ارسال خودکار"
+                      : item.delivery === "editorial"
+                        ? "انتشار تحریریه"
+                        : "تحویل دستی"}
+                  </Badge>
+                </div>
+                <p className="small muted">{item.description}</p>
+                {overview.data?.channels?.[item.channel] ? (
+                  <p className="tiny muted">
+                    {faNumber(overview.data.channels[item.channel]?.total ?? 0)} رکورد ·{" "}
+                    {faNumber(overview.data.channels[item.channel]?.by_status?.sent ?? 0)} تحویل‌شده
+                  </p>
+                ) : null}
+              </Card>
+            ))}
+          </div>
+        ) : null}
+      </SectionCard>
+
+      {manualCapabilities.length > 0 ? (
+        <SectionCard
+          title="تحویل دستی اینستاگرام و یوتیوب"
+          description="این کانال‌ها در این استقرار API ارسال ندارند. پس از انتشار واقعی در ابزار بیرونی، مرجع را ثبت کنید تا محتوا «منتشرشده» شود؛ هیچ ارسال ساختگی انجام نمی‌شود."
+        >
+          {manualCandidates.loading ? <LoadingBlock label="در حال خواندن موارد آماده…" /> : null}
+          {manualCandidates.error ? (
+            <ErrorState message={manualCandidates.error} retry={manualCandidates.reload} />
+          ) : null}
+          {!manualCandidates.loading && (manualCandidates.data?.length ?? 0) === 0 ? (
+            <EmptyState
+              title="مورد تأییدشده‌ای برای این کانال‌ها نیست"
+              description="محتوای ریلز یا یوتیوب پس از تأیید نهایی اینجا برای ثبت تحویل ظاهر می‌شود."
+            />
+          ) : null}
+          {(manualCandidates.data?.length ?? 0) > 0 ? (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>محتوا</th>
+                    <th>کانال</th>
+                    <th>دسته</th>
+                    <th>به‌روزرسانی</th>
+                    <th>اقدام</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {manualCandidates.data?.map((candidate) => (
+                    <tr key={candidate.id}>
+                      <td>
+                        <span className="strong-link">{candidate.title ?? candidate.topic_title}</span>
+                      </td>
+                      <td>
+                        <Badge tone={candidate.channel === "youtube" ? "violet" : "rose"}>
+                          {candidate.channel === "youtube" ? "یوتیوب" : "اینستاگرام"}
+                        </Badge>
+                      </td>
+                      <td>{candidate.category_name || candidate.category_slug}</td>
+                      <td className="muted small">{faDate(candidate.updated_at)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-small"
+                          disabled={busy !== null || !canManualPublish}
+                          onClick={() => {
+                            setManualItem(candidate);
+                            setManualChannel(candidate.channel);
+                            setManualReference("");
+                            setManualNote("");
+                          }}
+                        >
+                          ثبت تحویل
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {manualItem ? (
+            <Card as="article" className="stack">
+              <div className="inline-between">
+                <strong>ثبت تحویل: {manualItem.title ?? manualItem.topic_title}</strong>
+                <Badge tone={manualChannel === "youtube" ? "violet" : "rose"}>
+                  {manualChannel === "youtube" ? "یوتیوب" : "اینستاگرام"}
+                </Badge>
+              </div>
+              <Field label="مرجع انتشار" hint="نشانی پست/ویدیو یا شناسه انتشار در ابزار بیرونی (حداقل ۳ نویسه).">
+                <input
+                  value={manualReference}
+                  onChange={(event) => setManualReference(event.target.value)}
+                  placeholder="https://… یا شناسه انتشار"
+                  dir="ltr"
+                />
+              </Field>
+              <Field label="یادداشت (اختیاری)" hint="توضیح کوتاه برای تحریریه.">
+                <textarea
+                  value={manualNote}
+                  onChange={(event) => setManualNote(event.target.value)}
+                  rows={2}
+                  maxLength={2000}
+                />
+              </Field>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={markPublished}
+                  disabled={busy !== null || manualReference.trim().length < 3}
+                >
+                  ثبت انتشار دستی
+                </button>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => {
+                    setManualItem(null);
+                    setManualReference("");
+                    setManualNote("");
+                  }}
+                >
+                  انصراف
+                </button>
+              </div>
+            </Card>
+          ) : null}
+        </SectionCard>
+      ) : null}
+
+      {!canEnqueue && !canSend ? (
         <InlineAlert tone="info" title="دسترسی فقط‌خواندنی">
-          سیاست‌های انتشار، صف کردن و ارسال به تلگرام فقط توسط مدیر ارشد انجام می‌شود. می‌توانید وضعیت،
-          پیش‌نمایش و تاریخچه را ببینید.
+          صف کردن، ارسال فوری و ثبت تحویل دستی نیازمند نقش ویرایشگر یا بازبین است. وضعیت، پیش‌نمایش و
+          تاریخچه برای شما قابل مشاهده است.
         </InlineAlert>
       ) : null}
 
@@ -291,7 +492,7 @@ export default function PublishingPage() {
             policies={policies.data ?? []}
             actor={actor}
             busy={busy !== null}
-            readOnly={!canManage}
+            readOnly={!canManagePolicy}
             onSaved={(done) => {
               setNotice(done);
               reloadAll();
@@ -365,7 +566,7 @@ export default function PublishingPage() {
                         <button
                           type="button"
                           className="button button-small"
-                          disabled={busy !== null || !canManage}
+                          disabled={busy !== null || !canEnqueue}
                           onClick={() => enqueue(candidate)}
                         >
                           صف کردن
@@ -438,6 +639,12 @@ export default function PublishingPage() {
                         <div className="muted small">تلاش بعدی: {faDate(job.next_attempt_at)}</div>
                       ) : null}
                       {job.sent_at ? <div className="muted small">ارسال: {faDate(job.sent_at)}</div> : null}
+                      {job.publication_mode === "manual" ? (
+                        <div className="tiny muted">
+                          {PUBLICATION_MODE_LABELS.manual}
+                          {job.external_reference ? ` · ${job.external_reference}` : ""}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="muted small">
                       {faNumber(job.attempts)} از {faNumber(job.max_attempts)}
@@ -451,7 +658,7 @@ export default function PublishingPage() {
                         >
                           جزئیات
                         </button>
-                        {job.status !== "sent" && job.status !== "running" && canManage ? (
+                        {job.status !== "sent" && job.status !== "running" && canSend ? (
                           <button
                             type="button"
                             className="button button-success button-small"
@@ -461,7 +668,7 @@ export default function PublishingPage() {
                             ارسال فوری
                           </button>
                         ) : null}
-                        {job.status === "failed" && canManage ? (
+                        {job.status === "failed" && canEnqueue ? (
                           <button
                             type="button"
                             className="button button-small"
@@ -471,7 +678,7 @@ export default function PublishingPage() {
                             تلاش مجدد
                           </button>
                         ) : null}
-                        {(job.status === "pending" || job.status === "scheduled") && canManage ? (
+                        {(job.status === "pending" || job.status === "scheduled") && canEnqueue ? (
                           <button
                             type="button"
                             className="button button-warning button-small"
@@ -491,6 +698,54 @@ export default function PublishingPage() {
         ) : null}
 
         {selectedJob && detail.data ? <JobDetailPanel detail={detail.data} /> : null}
+      </SectionCard>
+
+      <SectionCard
+        title="رکوردهای تحویل دستی"
+        description="این‌ها ارسال خودکار نیستند: ویرایشگر مرجع انتشار واقعی در اینستاگرام/یوتیوب را ثبت کرده است."
+        action={
+          overview.data ? (
+            <Badge tone="violet">{faNumber(overview.data.manual_jobs?.length ?? 0)} رکورد</Badge>
+          ) : null
+        }
+      >
+        {!overview.data || (overview.data.manual_jobs?.length ?? 0) === 0 ? (
+          <p className="muted small">هنوز تحویل دستی ثبت نشده است.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>محتوا</th>
+                  <th>کانال</th>
+                  <th>مرجع</th>
+                  <th>ثبت‌کننده</th>
+                  <th>زمان</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overview.data.manual_jobs.map((job) => (
+                  <tr key={job.id}>
+                    <td>
+                      <span className="strong-link">{job.title ?? job.topic_title}</span>
+                      {job.note ? <div className="tiny muted">{job.note}</div> : null}
+                    </td>
+                    <td>
+                      <Badge tone={job.channel === "youtube" ? "violet" : "rose"}>
+                        {job.channel === "youtube" ? "یوتیوب" : "اینستاگرام"}
+                      </Badge>
+                    </td>
+                    <td className="mono small" dir="ltr">
+                      {job.external_reference ?? "—"}
+                    </td>
+                    <td className="small">{job.published_by ?? job.created_by ?? "—"}</td>
+                    <td className="small">{faDate(job.sent_at ?? job.updated_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </SectionCard>
     </>
   );

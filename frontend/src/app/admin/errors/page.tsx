@@ -15,7 +15,7 @@ import {
 } from "@/components/ui";
 import { apiGet } from "@/lib/api";
 import { roleLabel } from "@/lib/auth";
-import { faDate, faNumber } from "@/lib/format";
+import { CHANNEL_LABELS, faDate, faNumber, labelOf } from "@/lib/format";
 import type { ErrorCenterPage as ErrorCenterData } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
@@ -128,7 +128,7 @@ export default function AdminErrorsPage() {
               rows={errors.data.failed_jobs.map((job) => (
                 <tr key={job.id}>
                   <td>
-                    <strong dir="ltr">{job.channel}</strong>
+                    <strong>{labelOf(CHANNEL_LABELS, job.channel)}</strong>
                     {job.target_channel ? (
                       <p className="muted tiny mono" dir="ltr">
                         {job.target_channel}

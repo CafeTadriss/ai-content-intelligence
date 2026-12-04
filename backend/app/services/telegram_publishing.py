@@ -260,8 +260,14 @@ class TelegramPublishingService:
 
     # --------------------------------------------------------------- reads
 
-    def candidates(self, *, category_ids: list[uuid.UUID] | None = None, limit: int = 50) -> list[ContentItem]:
-        """Approved telegram items that have no publishing job yet."""
+    def candidates(
+        self,
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+        channel: str = CHANNEL,
+        limit: int = 50,
+    ) -> list[ContentItem]:
+        """Approved items for ``channel`` that have no publishing job yet."""
 
         from app.models.discovery import Topic
 
@@ -270,10 +276,10 @@ class TelegramPublishingService:
             .join(Topic, Topic.id == ContentItem.topic_id)
             .outerjoin(
                 PublishingJob,
-                (PublishingJob.content_item_id == ContentItem.id) & (PublishingJob.channel == CHANNEL),
+                (PublishingJob.content_item_id == ContentItem.id) & (PublishingJob.channel == channel),
             )
             .where(
-                ContentItem.channel == CHANNEL,
+                ContentItem.channel == channel,
                 ContentItem.status == ContentItemStatus.APPROVED.value,
                 ContentItem.publication_status != "published",
                 PublishingJob.id.is_(None),
@@ -518,11 +524,13 @@ class TelegramPublishingService:
             },
         ) as span:
             try:
-                sends = self._send(effective_client, target, payload)
+                sends = self._send(job, item, effective_client, target, payload)
             except Exception as exc:
                 duration_ms = int((time.monotonic() - started) * 1000)
                 self._record_failure(job, attempt_number, exc, duration_ms)
                 self.db.commit()
+                if job.status == "failed":
+                    self._notify_outcome(item, job, sent=False)
                 record_publish(CHANNEL, status="failed")
                 # Permanent, actionable errors surface to the caller (422);
                 # other errors keep the job queueable and return.
@@ -532,27 +540,22 @@ class TelegramPublishingService:
 
             duration_ms = int((time.monotonic() - started) * 1000)
             now = datetime.now(UTC)
-            first_result = sends[0][0]
+            # Every delivered step is already committed in ``job.progress`` (and
+            # its TelegramMessage row), so a retry after a partial failure never
+            # re-sends the photo or an earlier chunk.
+            step_rows = (job.progress or {}).get("sent_steps") or []
+            if not step_rows:
+                raise BusinessRuleError("The content body is empty; nothing to publish.")
+            first_message_id = str(step_rows[0]["message_id"])
             job.status = "sent"
             job.sent_at = now
             job.next_attempt_at = None
             job.last_error = None
-            job.message_id = str(first_result.message_id)
-            for result, kind, preview in sends:
-                self.db.add(
-                    TelegramMessage(
-                        job_id=job.id,
-                        content_item_id=item.id,
-                        chat_username=result.chat_username,
-                        message_id=str(result.message_id),
-                        kind=kind,
-                        text_preview=preview[:500] if preview else None,
-                        raw=result.raw,
-                    )
-                )
+            job.message_id = first_message_id
+            job.progress = {**(job.progress or {}), "completed": True}
             item.publication_status = "published"
             item.published_at = now
-            item.publication_reference = f"telegram:{target}:{first_result.message_id}"[:500]
+            item.publication_reference = f"telegram:{target}:{first_message_id}"[:500]
             self.db.add(
                 PublishingAttempt(
                     job_id=job.id,
@@ -575,6 +578,7 @@ class TelegramPublishingService:
             )
             self.db.commit()
             self.db.refresh(job)
+            self._notify_outcome(item, job, sent=True)
             span.set_attribute("publishing.messages", len(sends))
             record_publish(CHANNEL, status="sent")
             record_span_ok(span)
@@ -582,33 +586,129 @@ class TelegramPublishingService:
 
     def _send(
         self,
+        job: PublishingJob,
+        item: ContentItem,
         client: TelegramClient,
         target: str,
         payload: dict[str, Any],
     ) -> list[tuple[TelegramSendResult, str, str]]:
+        """Deliver the payload, skipping steps already recorded as sent.
+
+        Each successful step is persisted immediately. If Telegram accepts the
+        photo but a follow-up chunk fails, the retry resumes from the failed
+        chunk instead of re-posting the photo.
+        """
+
+        done = {
+            str(step.get("key"))
+            for step in (job.progress or {}).get("sent_steps") or []
+            if isinstance(step, dict)
+        }
         sends: list[tuple[TelegramSendResult, str, str]] = []
+
         if payload.get("kind") == "photo":
             asset = self.db.get(ImageAsset, uuid.UUID(str(payload["photo_asset_id"])))
             if asset is None:
                 raise BusinessRuleError("The selected cover asset no longer exists.")
-            data = self.storage.read(asset.storage_path)
             caption = payload.get("caption") or ""
-            result = client.send_photo(
-                target,
-                data,
-                filename=asset.original_filename or f"{asset.id}.jpg",
-                caption=caption or None,
-                content_type=asset.content_type,
-            )
-            sends.append((result, "photo", caption))
-            for chunk in payload.get("remainder") or []:
-                sends.append((client.send_message(target, chunk), "message", chunk))
+            fallback = bool((job.progress or {}).get("fallback_to_text"))
+            if "photo" not in done and not fallback:
+                try:
+                    data = self.storage.read(asset.storage_path)
+                    result = client.send_photo(
+                        target,
+                        data,
+                        filename=asset.original_filename or f"{asset.id}.jpg",
+                        caption=caption or None,
+                        content_type=asset.content_type,
+                    )
+                except TelegramRateLimited:
+                    raise
+                except TelegramError as exc:
+                    # A rejected/invalid image must not block the post: fall
+                    # back to plain text chunks and remember that choice so a
+                    # retry does not try the same rejected image again.
+                    logger.warning(
+                        "telegram_photo_fallback_to_text",
+                        extra={"extra_fields": {"job_id": str(job.id), "error": str(exc)[:200]}},
+                    )
+                    job.progress = {**(job.progress or {}), "fallback_to_text": True}
+                    self.db.commit()
+                    self._send_text(job, client, target, item.body or "", sends, done, prefix="fallback")
+                    return sends
+                self._record_step(job, "photo", "photo", result, caption)
+                sends.append((result, "photo", caption))
+            elif fallback:
+                self._send_text(job, client, target, item.body or "", sends, done, prefix="fallback")
+                return sends
+
+            for index, chunk in enumerate(payload.get("remainder") or []):
+                key = f"remainder:{index}"
+                if key in done:
+                    continue
+                result = client.send_message(target, chunk)
+                self._record_step(job, key, "message", result, chunk)
+                sends.append((result, "message", chunk))
             return sends
-        for chunk in payload.get("chunks") or []:
-            sends.append((client.send_message(target, chunk), "message", chunk))
-        if not sends:
+
+        self._send_text(job, client, target, item.body or "", sends, done, prefix="chunk")
+        if not sends and not done:
             raise BusinessRuleError("The content body is empty; nothing to publish.")
         return sends
+
+    def _send_text(
+        self,
+        job: PublishingJob,
+        client: TelegramClient,
+        target: str,
+        body: str,
+        sends: list[tuple[TelegramSendResult, str, str]],
+        done: set[str],
+        *,
+        prefix: str,
+    ) -> None:
+        chunks = split_message(body.strip(), limit=self.settings.telegram_max_text_length)
+        for index, chunk in enumerate(chunks):
+            key = f"{prefix}:{index}"
+            if key in done:
+                continue
+            result = client.send_message(target, chunk)
+            self._record_step(job, key, "message", result, chunk)
+            sends.append((result, "message", chunk))
+
+    def _record_step(
+        self,
+        job: PublishingJob,
+        key: str,
+        kind: str,
+        result: TelegramSendResult,
+        preview: str,
+    ) -> None:
+        """Persist one delivered step before the next network call starts."""
+
+        steps = list((job.progress or {}).get("sent_steps") or [])
+        if not any(isinstance(step, dict) and step.get("key") == key for step in steps):
+            steps.append(
+                {
+                    "key": key,
+                    "kind": kind,
+                    "message_id": str(result.message_id),
+                    "chat_username": result.chat_username,
+                }
+            )
+        job.progress = {**(job.progress or {}), "sent_steps": steps}
+        self.db.add(
+            TelegramMessage(
+                job_id=job.id,
+                content_item_id=job.content_item_id,
+                chat_username=result.chat_username,
+                message_id=str(result.message_id),
+                kind=kind,
+                text_preview=preview[:500] if preview else None,
+                raw=result.raw,
+            )
+        )
+        self.db.commit()
 
     def _record_failure(
         self,
@@ -671,6 +771,31 @@ class TelegramPublishingService:
         )
 
     # ---------------------------------------------------------------- helpers
+
+    def _notify_outcome(self, item: ContentItem, job: PublishingJob, *, sent: bool) -> None:
+        try:
+            from app.services.notifications import NotificationService, emit_safely
+
+            category_id = item.topic.category_id if item.topic else None
+            title = item.title or (item.topic.title if item.topic else "محتوا")
+            emit_safely(
+                lambda: NotificationService(self.db).notify_roles(
+                    ["editor", "reviewer"],
+                    kind="publishing.sent" if sent else "publishing.failed",
+                    title="انتشار تلگرام انجام شد" if sent else "انتشار تلگرام ناموفق بود",
+                    body=(
+                        f"«{title}» با موفقیت به تلگرام ارسال شد."
+                        if sent
+                        else f"«{title}» ارسال نشد: {(job.last_error or 'خطای نامشخص')[:200]}"
+                    ),
+                    link="/publishing",
+                    category_id=category_id,
+                    cycle_id=item.discovery_cycle_id,
+                    dedupe_key=f"telegram-{'sent' if sent else 'failed'}:{job.id}",
+                )
+            )
+        except Exception:  # pragma: no cover - notification must never fail publish
+            logger.debug("telegram_notification_failed", exc_info=True)
 
     def _item(self, content_item_id: uuid.UUID) -> ContentItem:
         item = self.db.get(

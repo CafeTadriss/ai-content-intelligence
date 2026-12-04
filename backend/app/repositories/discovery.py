@@ -18,9 +18,24 @@ class DiscoveryCycleRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def list(self, *, limit: int = 20, offset: int = 0) -> tuple[list[DiscoveryCycle], int]:
-        total = int(self.db.scalar(select(func.count()).select_from(DiscoveryCycle)) or 0)
-        stmt = select(DiscoveryCycle).order_by(DiscoveryCycle.created_at.desc()).limit(limit).offset(offset)
+    def list(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        scope_filter=None,
+    ) -> tuple[list[DiscoveryCycle], int]:
+        filters = [scope_filter] if scope_filter is not None else []
+        total = int(
+            self.db.scalar(select(func.count()).select_from(DiscoveryCycle).where(*filters)) or 0
+        )
+        stmt = (
+            select(DiscoveryCycle)
+            .where(*filters)
+            .order_by(DiscoveryCycle.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
         return list(self.db.scalars(stmt)), total
 
     def get(self, cycle_id: uuid.UUID) -> DiscoveryCycle | None:

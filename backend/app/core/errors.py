@@ -94,7 +94,7 @@ def _handle_validation_error(_: Request, exc: RequestValidationError) -> JSONRes
     ]
     return JSONResponse(
         status_code=422,
-        content=error_payload("validation_error", "Request validation failed", errors),
+        content=error_payload("validation_error", "اعتبارسنجی درخواست انجام نشد.", errors),
     )
 
 
@@ -104,7 +104,7 @@ def _handle_integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
         status_code=409,
         content=error_payload(
             "database_conflict",
-            "The operation conflicts with existing data. The resource may already exist.",
+            "این عملیات با داده‌های موجود تعارض دارد؛ احتمالاً منبع قبلاً ثبت شده است.",
         ),
     )
 
@@ -113,7 +113,7 @@ def _handle_database_error(_: Request, exc: SQLAlchemyError) -> JSONResponse:
     logger.exception("database_error")
     return JSONResponse(
         status_code=503,
-        content=error_payload("database_error", "A database error occurred."),
+        content=error_payload("database_error", "خطایی در پایگاه داده رخ داد."),
     )
 
 

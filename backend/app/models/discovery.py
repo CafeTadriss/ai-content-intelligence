@@ -37,6 +37,14 @@ class DiscoveryCycle(Base, UUIDPrimaryKeyMixin):
     # (and cycles created from the API) keep working without a name.
     name: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
+    # Workspace ownership. A cycle with an owner belongs to exactly one
+    # category (the AI or academic workspace); scoped managers only see and
+    # mutate cycles inside their category. NULL is the legacy shared cycle and
+    # stays visible so existing data is not orphaned.
+    workspace_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("categories.id", ondelete="SET NULL"), index=True
+    )
+    created_by: Mapped[str | None] = mapped_column(String(255))
     # Kept for backwards compatibility and the legacy API fields; the
     # authoritative per-category map for new cycles is ``category_targets``.
     target_ai_count: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
@@ -51,6 +59,7 @@ class DiscoveryCycle(Base, UUIDPrimaryKeyMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     topics: Mapped[list[Topic]] = relationship(back_populates="discovery_cycle", cascade="all, delete-orphan")
+    workspace_category: Mapped[Category | None] = relationship(foreign_keys=[workspace_category_id])
 
     @property
     def total_target(self) -> int:
@@ -88,6 +97,10 @@ class Topic(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     source_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     scores: Mapped[dict[str, float]] = mapped_column(JSONB, default=dict, nullable=False)
     overall_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Explicit human channel choice from the unified topic workspace. NULL is
+    # the legacy behaviour: Telegram plus the submitted Reels/Long-form
+    # selections. A list (e.g. ``["telegram"]``) is authoritative for planning.
+    selected_channels: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     recommendation_reason: Mapped[str | None] = mapped_column(Text)
     content_angle: Mapped[str | None] = mapped_column(Text)
     long_form_suitability: Mapped[str] = mapped_column(

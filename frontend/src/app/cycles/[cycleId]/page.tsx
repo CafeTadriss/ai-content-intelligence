@@ -165,7 +165,7 @@ export default function CycleOverviewPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CYCLE OVERVIEW"
+        eyebrow="نمای کلی چرخه"
         title="نمای کلی چرخه"
         subtitle="وضعیت واقعی هر مرحله، اقدامات انسانی و فعالیت‌های اخیر — همه از داده‌های ذخیره‌شده."
         actions={

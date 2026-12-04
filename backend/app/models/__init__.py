@@ -19,6 +19,7 @@ from app.models.intelligence import (
     UserCategory,
     VisualBrief,
 )
+from app.models.notifications import Notification
 from app.models.publishing import PublishingAttempt, PublishingJob, PublishingPolicy, TelegramMessage
 from app.models.research import ResearchBrief, ResearchRun, ResearchSource
 from app.models.settings import RuntimeSetting
@@ -55,6 +56,7 @@ __all__ = [
     "InputSubmissionItem",
     "Keyword",
     "LLMUsage",
+    "Notification",
     "PromptTemplate",
     "PublishedContent",
     "PublishingAttempt",

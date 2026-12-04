@@ -53,22 +53,70 @@ class CycleOverviewService:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def list(self, *, limit: int = 20, offset: int = 0) -> tuple[list[CycleOverviewRead], int]:
-        cycles, total = DiscoveryCycleRepository(self.db).list(limit=limit, offset=offset)
-        return self._with_stats(cycles), total
+    def list(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        scope_filter=None,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> tuple[list[CycleOverviewRead], int]:
+        cycles, total = DiscoveryCycleRepository(self.db).list(
+            limit=limit,
+            offset=offset,
+            scope_filter=scope_filter,
+        )
+        return self._with_stats(cycles, category_ids=category_ids), total
 
-    def get(self, cycle_id: uuid.UUID) -> CycleOverviewRead | None:
-        cycle = DiscoveryCycleRepository(self.db).get(cycle_id)
+    def get(
+        self,
+        cycle_id: uuid.UUID,
+        *,
+        scope_filter=None,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> CycleOverviewRead | None:
+        filters = [DiscoveryCycle.id == cycle_id]
+        if scope_filter is not None:
+            filters.append(scope_filter)
+        cycle = self.db.scalar(select(DiscoveryCycle).where(*filters))
         if cycle is None:
             return None
-        return self._with_stats([cycle])[0]
+        return self._with_stats([cycle], category_ids=category_ids)[0]
 
     # -- aggregation -------------------------------------------------------
 
-    def _with_stats(self, cycles: list[DiscoveryCycle]) -> list[CycleOverviewRead]:
+    def _with_stats(
+        self,
+        cycles: list[DiscoveryCycle],
+        *,
+        category_ids: list[uuid.UUID] | None = None,
+    ) -> list[CycleOverviewRead]:
         if not cycles:
             return []
         ids = [cycle.id for cycle in cycles]
+        topic_filters = [Topic.discovery_cycle_id.in_(ids)]
+        cluster_filters = [TopicCluster.discovery_cycle_id.in_(ids)]
+        content_filters = [ContentItem.discovery_cycle_id.in_(ids)]
+        selection_filters = [ContentSelection.discovery_cycle_id.in_(ids)]
+        source_filters = []
+        if category_ids is not None:
+            topic_filters.append(Topic.category_id.in_(category_ids))
+            cluster_filters.append(TopicCluster.category_id.in_(category_ids))
+            content_filters.append(Topic.category_id.in_(category_ids))
+            selection_filters.append(ContentSelection.category_id.in_(category_ids))
+
+        content_stmt = (
+            select(
+                ContentItem.discovery_cycle_id,
+                func.count(ContentItem.id),
+                func.count(ContentItem.id).filter(ContentItem.status == ContentItemStatus.APPROVED.value),
+                func.count(ContentItem.id).filter(ContentItem.status.in_(_CONTENT_REVIEW_STATUSES)),
+                func.max(ContentItem.updated_at),
+            )
+            .join(Topic, Topic.id == ContentItem.topic_id)
+            .where(*content_filters)
+            .group_by(ContentItem.discovery_cycle_id)
+        )
         topic_rows = {
             row[0]: row
             for row in self.db.execute(
@@ -79,35 +127,22 @@ class CycleOverviewService:
                     func.count(Topic.id).filter(Topic.status.in_(_PENDING_TOPIC_STATUSES)),
                     func.max(Topic.updated_at),
                 )
-                .where(Topic.discovery_cycle_id.in_(ids))
+                .where(*topic_filters)
                 .group_by(Topic.discovery_cycle_id)
             )
         }
         cluster_counts = dict(
             self.db.execute(
                 select(TopicCluster.discovery_cycle_id, func.count(TopicCluster.id))
-                .where(TopicCluster.discovery_cycle_id.in_(ids))
+                .where(*cluster_filters)
                 .group_by(TopicCluster.discovery_cycle_id)
             ).all()
         )
-        content_rows = {
-            row[0]: row
-            for row in self.db.execute(
-                select(
-                    ContentItem.discovery_cycle_id,
-                    func.count(ContentItem.id),
-                    func.count(ContentItem.id).filter(ContentItem.status == ContentItemStatus.APPROVED.value),
-                    func.count(ContentItem.id).filter(ContentItem.status.in_(_CONTENT_REVIEW_STATUSES)),
-                    func.max(ContentItem.updated_at),
-                )
-                .where(ContentItem.discovery_cycle_id.in_(ids))
-                .group_by(ContentItem.discovery_cycle_id)
-            )
-        }
+        content_rows = {row[0]: row for row in self.db.execute(content_stmt)}
         selection_counts = dict(
             self.db.execute(
                 select(ContentSelection.discovery_cycle_id, func.count(ContentSelection.id))
-                .where(ContentSelection.discovery_cycle_id.in_(ids))
+                .where(*selection_filters)
                 .group_by(ContentSelection.discovery_cycle_id)
             ).all()
         )
@@ -115,6 +150,9 @@ class CycleOverviewService:
         # Sources are attached through the shared input contract's discovery
         # metadata, so the aggregate keys on that JSON field.
         source_key = InputSource.discovery["cycle_id"].astext
+        source_filters.append(source_key.in_([str(cycle_id) for cycle_id in ids]))
+        if category_ids is not None:
+            source_filters.append(InputSource.category_id.in_(category_ids))
         source_rows = {
             row[0]: row
             for row in self.db.execute(
@@ -126,7 +164,7 @@ class CycleOverviewService:
                     ),
                     func.max(InputSource.created_at),
                 )
-                .where(source_key.in_([str(cycle_id) for cycle_id in ids]))
+                .where(*source_filters)
                 .group_by(source_key)
             )
         }

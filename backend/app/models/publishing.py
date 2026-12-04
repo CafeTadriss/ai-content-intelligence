@@ -89,6 +89,17 @@ class PublishingJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     message_id: Mapped[str | None] = mapped_column(String(64))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[str | None] = mapped_column(String(255))
+    # How the channel is delivered. Telegram/blog execute through their real
+    # APIs (``automatic``); Instagram/YouTube have no send integration here, so
+    # an editor explicitly records the human delivery with a reference
+    # (``manual``). This keeps every channel honest instead of faking success.
+    publication_mode: Mapped[str] = mapped_column(String(16), default="automatic", nullable=False)
+    external_reference: Mapped[str | None] = mapped_column(String(500))
+    published_by: Mapped[str | None] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text)
+    # Step-level progress (e.g. which Telegram chunks were already delivered)
+    # so a partial failure never re-sends an earlier chunk on retry.
+    progress: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
     content_item = relationship("ContentItem")
     attempts_log = relationship(

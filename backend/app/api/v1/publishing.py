@@ -23,11 +23,19 @@ from app.api.deps import (
     get_category_scope,
     get_db,
     require_admin,
+    require_editor,
+    require_reviewer,
 )
-from app.core.errors import NotFoundError
+from app.core.errors import BusinessRuleError, NotFoundError
 from app.models.catalog import Category
 from app.models.content import ContentItem
 from app.models.publishing import PublishingJob, PublishingPolicy
+from app.services.publishing_channels import (
+    ALL_CHANNELS,
+    MANUAL_CHANNELS,
+    ManualPublishingService,
+    channel_capabilities,
+)
 from app.services.telegram_publishing import JOB_STATUSES, TelegramPublishingService
 
 router = APIRouter(tags=["publishing"])
@@ -136,6 +144,10 @@ class JobRead(BaseModel):
     category_id: uuid.UUID | None
     category_slug: str
     category_name: str
+    publication_mode: str = "automatic"
+    external_reference: str | None = None
+    published_by: str | None = None
+    note: str | None = None
 
 
 class JobDetail(JobRead):
@@ -165,14 +177,31 @@ class BlogPublishingArticleRead(BaseModel):
 
 
 class PublishingOverviewRead(BaseModel):
-    """Phase 8: one aggregated view over Telegram + Blog publishing."""
+    """One aggregated view over every publishing channel."""
 
     totals: dict[str, int]
     telegram_by_status: dict[str, int]
     blog_by_status: dict[str, int]
+    channels: dict[str, dict] = Field(default_factory=dict)
     policies: list[PolicyRead]
     telegram_jobs: list[JobRead]
+    manual_jobs: list[JobRead] = Field(default_factory=list)
     blog_articles: list[BlogPublishingArticleRead]
+
+
+class ChannelCapabilityRead(BaseModel):
+    channel: str
+    label_fa: str
+    delivery: str
+    implemented: bool
+    description: str
+
+
+class ManualPublishRequest(BaseModel):
+    channel: str
+    reference: str = Field(min_length=3, max_length=500)
+    actor: str = Field(default="editor", max_length=255)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 # ------------------------------------------------------------------ helpers
@@ -219,6 +248,10 @@ def _job_read(job: PublishingJob) -> JobRead:
         category_id=category.id if category else None,
         category_slug=category.slug if category else "",
         category_name=category.name if category else "",
+        publication_mode=job.publication_mode or "automatic",
+        external_reference=job.external_reference,
+        published_by=job.published_by,
+        note=job.note,
     )
 
 
@@ -326,10 +359,19 @@ def publishing_overview(service: ServiceDep, scope: ScopeDep) -> PublishingOverv
         totals=data["totals"],
         telegram_by_status=data["telegram_by_status"],
         blog_by_status=data["blog_by_status"],
+        channels=data.get("channels", {}),
         policies=list_policies(service, scope),
         telegram_jobs=[_job_read(job) for job in data["telegram_jobs"]],
+        manual_jobs=[_job_read(job) for job in data.get("manual_jobs", [])],
         blog_articles=[_blog_article_read(article) for article in data["blog_articles"]],
     )
+
+
+@router.get("/publishing/channels", response_model=list[ChannelCapabilityRead])
+def list_channels(_service: ServiceDep) -> list[ChannelCapabilityRead]:
+    """Capability matrix: which channels truly deliver and which are manual."""
+
+    return [ChannelCapabilityRead(**item) for item in channel_capabilities()]
 
 
 def _blog_article_read(article) -> BlogPublishingArticleRead:
@@ -354,13 +396,21 @@ def _blog_article_read(article) -> BlogPublishingArticleRead:
 def list_candidates(
     service: ServiceDep,
     scope: ScopeDep,
+    channel: str = Query(default="telegram"),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict]:
-    items = service.candidates(category_ids=scope.allowed_ids if scope.is_scoped else None, limit=limit)
+    if channel not in ALL_CHANNELS:
+        raise NotFoundError(f"Unknown channel: {channel}")
+    items = service.candidates(
+        category_ids=scope.allowed_ids if scope.is_scoped else None,
+        channel=channel,
+        limit=limit,
+    )
     return [
         {
             "id": item.id,
             "title": item.title,
+            "channel": item.channel,
             "topic_title": item.topic.title if item.topic else "",
             "category_id": item.topic.category_id if item.topic else None,
             "category_slug": item.topic.category.slug if item.topic and item.topic.category else "",
@@ -384,11 +434,49 @@ def enqueue_item(
     payload: EnqueueRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_admin)] = None,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> JobRead:
     _assert_item_allowed(service, scope, item_id)
     job = service.enqueue(item_id, actor=payload.actor, scheduled_at=payload.scheduled_at)
     service.db.refresh(job)
+    return _job_read(service.get_job(job.id))
+
+
+@router.post("/publishing/items/{item_id}/mark-published", response_model=JobRead)
+def mark_item_published(
+    item_id: uuid.UUID,
+    payload: ManualPublishRequest,
+    service: ServiceDep,
+    scope: ScopeDep,
+    _guard: Annotated[None, Depends(require_editor)] = None,
+) -> JobRead:
+    """Record a real human delivery for Instagram/YouTube.
+
+    These channels have no send integration in this deployment, so the platform
+    refuses to fake an automatic send. The editor who actually posted the item
+    records the reference; the row is validated and idempotent.
+    """
+
+    if payload.channel not in MANUAL_CHANNELS:
+        raise BusinessRuleError(
+            "این کانال از مسیر انتشار خودکار استفاده می‌کند.",
+            details={"channel": payload.channel},
+        )
+    _assert_item_allowed(service, scope, item_id)
+    item = service.db.get(ContentItem, item_id)
+    assert item is not None
+    if item.channel != payload.channel:
+        raise BusinessRuleError(
+            "کانال انتخاب‌شده با کانال این محتوا مطابقت ندارد.",
+            details={"item_channel": item.channel, "requested_channel": payload.channel},
+        )
+    job = ManualPublishingService(service.db).mark_published(
+        item_id,
+        channel=payload.channel,
+        reference=payload.reference,
+        actor=payload.actor,
+        note=payload.note,
+    )
     return _job_read(service.get_job(job.id))
 
 
@@ -427,7 +515,7 @@ def cancel_job(
     payload: CancelRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_admin)] = None,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> JobRead:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)
@@ -440,7 +528,7 @@ def retry_job(
     payload: ActorRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_admin)] = None,
+    _guard: Annotated[None, Depends(require_editor)] = None,
 ) -> JobRead:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)
@@ -453,7 +541,7 @@ def send_now(
     payload: ActorRequest,
     service: ServiceDep,
     scope: ScopeDep,
-    _guard: Annotated[None, Depends(require_admin)] = None,
+    _guard: Annotated[None, Depends(require_reviewer)] = None,
 ) -> JobDetail:
     job = service.get_job(job_id)
     _assert_job_allowed(service, scope, job)

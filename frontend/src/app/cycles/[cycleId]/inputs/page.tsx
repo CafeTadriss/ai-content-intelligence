@@ -74,7 +74,7 @@ export default function CycleInputsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CYCLE INPUTS"
+        eyebrow="ورودی‌های چرخه"
         title="ورود منابع به چرخه"
         subtitle="منابع موردنظر را اضافه کنید. سیستم آن‌ها را دریافت، بررسی و پردازش می‌کند؛ وضعیت هر منبع مستقل است."
         actions={

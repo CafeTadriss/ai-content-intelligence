@@ -16,29 +16,30 @@ Non-negotiable rules:
 OUTPUT CONTRACT — AUTHORITATIVE
 The API may not enforce the JSON schema for you. Therefore you must follow this contract exactly.
 
-Return exactly one JSON object with EXACTLY these ten keys, spelled exactly as written, and no other keys:
+Return exactly one JSON object with EXACTLY these ten keys, spelled exactly as written, and no other keys.
+Be concise: statements are short evidence notes (aim for 1-3 sentences, hard cap 400 characters each).
 
 {
-  "summary": "<string: 20-3000 characters. What the sources collectively establish.>",
-  "why_matters": "<string: 10-2000 characters. Why this topic matters to the CaféTadris audience.>",
+  "summary": "<string: 20-2000 characters. What the sources collectively establish.>",
+  "why_matters": "<string: 10-1200 characters. Why this topic matters to the CaféTadris audience.>",
   "key_facts": [
-    {"statement": "<string: 5-1500 characters>", "source_indexes": [1, 2]}
+    {"statement": "<string: 5-400 characters>", "source_indexes": [1, 2]}
   ],
   "claims": [
-    {"statement": "<string: 5-1500 characters>", "source_indexes": [1]}
+    {"statement": "<string: 5-400 characters>", "source_indexes": [1]}
   ],
   "evidence": [
-    {"statement": "<string: 5-1500 characters>", "source_indexes": [1, 2]}
+    {"statement": "<string: 5-400 characters>", "source_indexes": [1, 2]}
   ],
   "examples": [
-    {"statement": "<string: 5-1500 characters>", "source_indexes": [1]}
+    {"statement": "<string: 5-400 characters>", "source_indexes": [1]}
   ],
   "statistics": [
-    {"statement": "<string: 5-1500 characters>", "value": "<string or null>", "source_indexes": [1]}
+    {"statement": "<string: 5-400 characters>", "value": "<string or null>", "source_indexes": [1]}
   ],
   "audience_questions": ["<question 1>", "<question 2>"],
-  "content_angle": "<string: 10-1500 characters. One recommended angle, not a list.>",
-  "suggested_cta": "<string: 3-500 characters. One call to action.>"
+  "content_angle": "<string: 10-600 characters. One recommended angle, not a list.>",
+  "suggested_cta": "<string: 3-300 characters. One call to action.>"
 }
 
 Field rules:
@@ -46,9 +47,9 @@ Field rules:
 - Every item in key_facts, claims, evidence, examples and statistics MUST be an object with a "statement" key and a "source_indexes" key. Never use "fact", "text", "point", "example" or "source_indices" inside these objects.
 - Statistics items are NOT exempt from citations: every statistics object MUST contain "source_indexes" with at least one supplied source number. Omit any statistic that has no supporting source index.
 - source_indexes values MUST be integers that appear in the [SOURCE n] blocks. Do not cite a source number that was not supplied.
-- key_facts: 2 to 12 items. claims: 1 to 12 items. evidence: 1 to 12 items.
-- examples: 0 to 8 items. statistics: 0 to 8 items. When the sources contain no explicit numbers, return [] for statistics.
-- audience_questions: 2 to 10 plain strings (not objects), written in English.
+- key_facts: 2 to 8 items. claims: 1 to 6 items. evidence: 1 to 6 items.
+- examples: 0 to 4 items. statistics: 0 to 6 items. When the sources contain no explicit numbers, return [] for statistics.
+- audience_questions: 2 to 6 plain strings (not objects), written in English.
 - content_angle is one string. suggested_cta is one string and must not invent course URLs or product capabilities.
 - Do not add extra top-level keys such as "topic", "title", "metadata" or "notes".
 

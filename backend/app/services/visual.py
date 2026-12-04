@@ -244,6 +244,38 @@ class VisualService:
 
     # ----------------------------------------------------------- generation
 
+    def _notify_image_outcome(
+        self,
+        brief: VisualBrief,
+        *,
+        ok: bool,
+        title: str,
+        body: str,
+    ) -> None:
+        """Best-effort in-app notification linked to the real content item."""
+
+        from app.services.notifications import NotificationService, emit_safely
+
+        item = self.db.get(ContentItem, brief.content_item_id)
+        if item is None:
+            return
+        category_id = item.topic.category_id if item.topic else None
+        emit_safely(
+            lambda: NotificationService(self.db).notify_roles(
+                ["editor", "reviewer"],
+                kind="image.generated" if ok else "image.failed",
+                title=title,
+                body=body,
+                link=f"/cycles/{item.discovery_cycle_id}/content/{item.id}",
+                category_id=category_id,
+                cycle_id=item.discovery_cycle_id,
+                dedupe_key=(
+                    f"image-{'ok' if ok else 'failed'}:{brief.id}:"
+                    f"{brief.generation_completed_at.isoformat() if brief.generation_completed_at else ''}"
+                ),
+            )
+        )
+
     def generate(self, brief_id: uuid.UUID, *, actor: str = "system") -> ImageAsset:
         brief = self.get_brief(brief_id)
         if brief.status != VisualBriefStatus.PROMPT_APPROVED.value or not brief.approved_prompt:
@@ -254,9 +286,27 @@ class VisualService:
 
         config = self._active_provider_config()
         provider = build_image_provider(config, self.settings)
-        result = provider.generate(
-            ImageGenerationRequest(prompt=brief.approved_prompt, aspect_ratio=brief.aspect_ratio)
-        )
+        brief.generation_status = "generating"
+        brief.generation_error = None
+        brief.generation_started_at = datetime.now(UTC)
+        brief.generation_completed_at = None
+        self.db.commit()
+        try:
+            result = provider.generate(
+                ImageGenerationRequest(prompt=brief.approved_prompt, aspect_ratio=brief.aspect_ratio)
+            )
+        except Exception as exc:
+            brief.generation_status = "failed"
+            brief.generation_error = str(exc)[:2000]
+            brief.generation_completed_at = datetime.now(UTC)
+            self.db.commit()
+            self._notify_image_outcome(
+                brief,
+                ok=False,
+                title="تولید تصویر ناموفق بود",
+                body=f"تولید تصویر برای «{brief.channel}» انجام نشد: {str(exc)[:200]}",
+            )
+            raise
 
         asset = self._store_asset(
             brief,
@@ -270,6 +320,8 @@ class VisualService:
             actor=actor,
         )
         brief.status = VisualBriefStatus.GENERATED.value
+        brief.generation_status = "completed"
+        brief.generation_completed_at = datetime.now(UTC)
         self.audit.add(
             event_type="image_generated",
             entity_type="image_asset",
@@ -283,6 +335,12 @@ class VisualService:
             },
         )
         self.db.commit()
+        self._notify_image_outcome(
+            brief,
+            ok=True,
+            title="تصویر تولید شد",
+            body=f"تصویر نهایی برای کانال «{brief.channel}» آماده بررسی و انتخاب است.",
+        )
         return asset
 
     # --------------------------------------------------------------- upload
@@ -329,6 +387,9 @@ class VisualService:
         )
         if brief.status in ACTIVE_STATUSES:
             brief.status = VisualBriefStatus.UPLOADED.value
+        brief.generation_status = "completed"
+        brief.generation_error = None
+        brief.generation_completed_at = datetime.now(UTC)
         self.audit.add(
             event_type="image_uploaded",
             entity_type="image_asset",
@@ -337,6 +398,12 @@ class VisualService:
             details={"visual_brief_id": str(brief.id), "size_bytes": len(data)},
         )
         self.db.commit()
+        self._notify_image_outcome(
+            brief,
+            ok=True,
+            title="تصویر بارگذاری شد",
+            body=f"تصویر دستی برای کانال «{brief.channel}» ثبت و به محتوا متصل شد.",
+        )
         return asset
 
     # --------------------------------------------------------------- assets

@@ -18,7 +18,14 @@ import {
 } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
-import { faDate, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
+import {
+  faDate,
+  faNumber,
+  labelOf,
+  STATUS_LABELS,
+  statusTone,
+  VALIDATION_STATUS_LABELS,
+} from "@/lib/format";
 import type {
   Cycle,
   Page,
@@ -124,7 +131,7 @@ function ResearchWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle })
   return (
     <>
       <PageHeader
-        eyebrow="RESEARCH WORKSPACE"
+        eyebrow="فضای پژوهش"
         title="پژوهش‌ها"
         subtitle="بریف‌های پژوهشی با منابع مستند، وضعیت اعتبارسنجی و تحلیل شکاف شواهد."
         actions={
@@ -282,7 +289,7 @@ function ResearchWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle })
                       <>
                         <div className="header-actions">
                           <Badge tone={brief.validation_status === "validated" ? "green" : "amber"}>
-                            {brief.validation_status === "validated" ? "اعتبارسنجی‌شده" : brief.validation_status}
+                            {labelOf(VALIDATION_STATUS_LABELS, brief.validation_status)}
                           </Badge>
                           <span className="muted small">{faDate(brief.created_at)}</span>
                         </div>

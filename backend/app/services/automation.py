@@ -1,8 +1,9 @@
-"""Automation policy service (Phase 6: policy-driven orchestration).
+"""Automation policy service (policy-driven orchestration).
 
-The shipped default is an empty table: every pipeline stage stays
-human-started. Each enabled transition is an explicit admin opt-in and every
-automatic transition writes an ``audit_events`` row with ``actor="system"``.
+Low-risk stage transitions are **on by default** (full automation): once a
+human gate is completed, the next mechanical stage starts without an extra
+click. A row in ``automation_policies`` can still turn an individual
+transition off; an absent row means enabled.
 
 Human gates — topic approval, editorial selections, content review and
 publishing approval — are deliberately absent from this catalog: they can
@@ -75,7 +76,7 @@ class AutomationPolicyService:
                     "transition": transition,
                     "label": meta["label"],
                     "description": meta["description"],
-                    "enabled": bool(row.enabled) if row else False,
+                    "enabled": bool(row.enabled) if row else True,
                     "updated_by": row.updated_by if row else None,
                     "updated_at": row.updated_at if row else None,
                 }
@@ -86,7 +87,7 @@ class AutomationPolicyService:
         if transition not in KNOWN_TRANSITIONS:
             return False
         row = self.db.scalar(select(AutomationPolicy).where(AutomationPolicy.transition == transition))
-        return bool(row.enabled) if row else False
+        return bool(row.enabled) if row else True
 
     # ----------------------------------------------------------------- write
 

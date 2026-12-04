@@ -16,7 +16,7 @@ import {
   SectionCard,
 } from "@/components/ui";
 import { apiGet, apiPost, errorMessage } from "@/lib/api";
-import { faDate, faNumber } from "@/lib/format";
+import { CATEGORY_LABELS, faDate, faNumber, labelOf } from "@/lib/format";
 import type { BlogArticleAdmin } from "@/lib/types";
 import { BLOG_STATUS_LABELS } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
@@ -205,7 +205,7 @@ export default function BlogStudioPage() {
                         /{article.slug}
                       </div>
                     </td>
-                    <td>{article.category_slug}</td>
+                    <td>{labelOf(CATEGORY_LABELS, article.category_slug)}</td>
                     <td>
                       <Badge tone={STATUS_TONES[article.status] ?? "neutral"}>
                         {BLOG_STATUS_LABELS[article.status] ?? article.status}
@@ -270,6 +270,11 @@ export default function BlogStudioPage() {
                             لغو زمان‌بندی
                           </button>
                         ) : null}
+                        {article.status === "published" ? (
+                          <Link className="button button-ghost button-small" href={`/blog/${encodeURIComponent(article.slug)}`}>
+                            لینک عمومی
+                          </Link>
+                        ) : null}
                         {article.status === "published" && canReview ? (
                           <button
                             type="button"
@@ -322,7 +327,7 @@ export default function BlogStudioPage() {
                   <tr key={candidate.id}>
                     <td>{candidate.topic_title}</td>
                     <td className="muted">{candidate.title ?? "—"}</td>
-                    <td>{candidate.category_slug}</td>
+                    <td>{labelOf(CATEGORY_LABELS, candidate.category_slug)}</td>
                     <td className="muted small">{faDate(candidate.updated_at)}</td>
                     <td>
                       <button

@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { Play, Search, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Play, Save, Search, ShieldCheck, Sparkles } from "lucide-react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -18,7 +18,7 @@ import {
   StatCard,
 } from "@/components/ui";
 import { useToast } from "@/components/toast";
-import { apiGet, apiPost, errorMessage } from "@/lib/api";
+import { apiGet, apiPatch, apiPost, errorMessage } from "@/lib/api";
 import {
   CHANNEL_LABELS,
   CHANNEL_ORDER,
@@ -26,6 +26,7 @@ import {
   faDate,
   faNumber,
   labelOf,
+  PUBLICATION_STATUS_LABELS,
   STATUS_LABELS,
   statusTone,
 } from "@/lib/format";
@@ -136,7 +137,7 @@ function QcWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle }) {
   return (
     <>
       <PageHeader
-        eyebrow="EDITORIAL QC"
+        eyebrow="بازبینی تحریریه"
         title="بازبینی و کنترل کیفیت"
         subtitle="صف تصمیم تحریریه، اجرای ارزیابی قطعی و درخواست اصلاح مستند."
         actions={
@@ -326,6 +327,10 @@ function ReviewPanel({
   const [note, setNote] = useState("");
   const [distinctness, setDistinctness] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
+  const [titleDraft, setTitleDraft] = useState(item.title ?? "");
+  const [bodyDraft, setBodyDraft] = useState(item.body ?? "");
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -339,6 +344,47 @@ function ReviewPanel({
   const current = detail.data ?? item;
   const final = current.status === "approved" || current.status === "rejected";
   const reviewer = user?.username ?? "editor";
+  const latestCheck = checks.data?.[0] ?? current.latest_quality ?? null;
+
+  useEffect(() => {
+    setTitleDraft(current.title ?? "");
+    setBodyDraft(current.body ?? "");
+  }, [current.id, current.title, current.body]);
+
+  const issueOptions = useMemo(() => {
+    if (!latestCheck) return [];
+    return latestCheck.checks
+      .filter((entry) => entry.status !== "passed")
+      .map((entry) => ({
+        id: entry.id,
+        label: entry.label,
+        detail: entry.details,
+      }));
+  }, [latestCheck]);
+
+  const composedFeedback = useMemo(() => {
+    const selected = issueOptions
+      .filter((option) => selectedIssues.includes(option.id))
+      .map((option) => `• ${option.label}${option.detail ? `: ${option.detail}` : ""}`);
+    const free = feedback.trim();
+    if (selected.length === 0) return free;
+    return [`اصلاح موارد کنترل کیفیت:`, ...selected, free].filter(Boolean).join("\n");
+  }, [issueOptions, selectedIssues, feedback]);
+
+  function toggleIssue(id: string) {
+    setSelectedIssues((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
+  }
+
+  function useSuggestedCorrections() {
+    const corrections = latestCheck?.suggested_corrections ?? [];
+    if (corrections.length === 0) return;
+    setFeedback((current) => {
+      const prefix = current.trim() ? `${current.trim()}\n` : "";
+      return `${prefix}${corrections.map((item) => `• ${item}`).join("\n")}`;
+    });
+  }
 
   async function act(action: () => Promise<unknown>, success: string) {
     setBusy(true);
@@ -374,19 +420,37 @@ function ReviewPanel({
   }
 
   async function requestRevision() {
-    if (!feedback.trim()) {
-      setError("متن بازخورد اصلاح الزامی است.");
+    if (!composedFeedback.trim()) {
+      setError("متن بازخورد اصلاح الزامی است: یک یا چند مورد را انتخاب کنید یا توضیح بنویسید.");
       return;
     }
     await act(
       () =>
         apiPost<ContentItem>(`/content/items/${item.id}/revisions`, {
           reviewer_id: reviewer,
-          feedback: feedback.trim(),
+          feedback: composedFeedback.trim(),
         }),
       "درخواست اصلاح ثبت شد",
     );
     setFeedback("");
+    setSelectedIssues([]);
+  }
+
+  async function saveManualEdit() {
+    if (!titleDraft.trim() || !bodyDraft.trim()) {
+      setError("عنوان و متن نباید خالی باشند.");
+      return;
+    }
+    setEditing(true);
+    await act(
+      () =>
+        apiPatch<ContentItem>(`/content/items/${item.id}`, {
+          title: titleDraft.trim(),
+          body: bodyDraft,
+        }),
+      "ویرایش دستی ذخیره شد و محتوا برای بازبینی دوباره به‌روزرسانی شد",
+    );
+    setEditing(false);
   }
 
   return (
@@ -410,7 +474,7 @@ function ReviewPanel({
         <span className="muted small">{faDate(current.updated_at)}</span>
         <span className="muted small">نسخه {faNumber(current.revision_count)}</span>
         {current.publication_status ? (
-          <span className="muted small">انتشار: {current.publication_status}</span>
+          <span className="muted small">انتشار: {labelOf(PUBLICATION_STATUS_LABELS, current.publication_status)}</span>
         ) : null}
       </div>
 
@@ -420,9 +484,57 @@ function ReviewPanel({
         </InlineAlert>
       ) : null}
 
-      <div className="prose-block review-body">
-        <p>{current.body ? `${current.body.slice(0, 1200)}${current.body.length > 1200 ? "…" : ""}` : "متنی تولید نشده است."}</p>
-      </div>
+      {canCheck && !final ? (
+        <div className="stack">
+          <div className="inline-between">
+            <h3>ویرایش دستی متن</h3>
+            <button
+              type="button"
+              className="button button-ghost button-small"
+              onClick={() => {
+                setTitleDraft(current.title ?? "");
+                setBodyDraft(current.body ?? "");
+              }}
+              disabled={busy}
+            >
+              بازگرداندن متن فعلی
+            </button>
+          </div>
+          <Field label="عنوان" hint="پس از ذخیره، وضعیت محتوا «تولیدشده» می‌شود و باید دوباره بازبینی شود.">
+            <input
+              value={titleDraft}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              maxLength={500}
+            />
+          </Field>
+          <Field label="متن کامل">
+            <textarea
+              value={bodyDraft}
+              onChange={(event) => setBodyDraft(event.target.value)}
+              rows={16}
+              className="review-editor"
+            />
+          </Field>
+          <div className="button-row">
+            <button
+              type="button"
+              className="button"
+              onClick={saveManualEdit}
+              disabled={busy || editing || !titleDraft.trim() || !bodyDraft.trim()}
+            >
+              <Save size={15} aria-hidden="true" />
+              {editing ? "در حال ذخیره…" : "ذخیره ویرایش دستی"}
+            </button>
+            <span className="tiny muted">
+              ویرایش دستی نسخه فعلی را جایگزین می‌کند؛ تاریخچه اصلاح‌ها حفظ نمی‌شود.
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="prose-block review-body">
+          <p>{current.body ? `${current.body.slice(0, 1200)}${current.body.length > 1200 ? "…" : ""}` : "متنی تولید نشده است."}</p>
+        </div>
+      )}
 
       <div className="inline-between">
         <h3>نتایج کنترل کیفیت</h3>
@@ -507,13 +619,59 @@ function ReviewPanel({
             </button>
           </div>
 
-          <Field label="بازخورد درخواست بازتولید" hint="برای ثبت درخواست اصلاح مستقل از تصمیم بازبینی.">
-            <textarea value={feedback} onChange={(event) => setFeedback(event.target.value)} rows={3} maxLength={4000} />
-          </Field>
-          <div className="button-row">
-            <button type="button" className="button button-ghost" onClick={requestRevision} disabled={busy}>
-              ثبت درخواست اصلاح
-            </button>
+          <div className="detail-panel">
+            <div className="inline-between">
+              <h3>درخواست اصلاح هدفمند</h3>
+              {latestCheck?.suggested_corrections.length ? (
+                <button type="button" className="link-button small" onClick={useSuggestedCorrections} disabled={busy}>
+                  <Sparkles size={13} aria-hidden="true" /> افزودن اصلاحات پیشنهادی
+                </button>
+              ) : null}
+            </div>
+            <p className="tiny muted">
+              موارد ناموفق کنترل کیفیت را انتخاب کنید؛ بازخورد به‌صورت خودکار ساخته می‌شود و به بازتولید
+              هدایت می‌شود.
+            </p>
+            {issueOptions.length === 0 ? (
+              <p className="muted small">مورد ناموفقی در آخرین ارزیابی ثبت نشده است.</p>
+            ) : (
+              <ul className="issue-checklist">
+                {issueOptions.map((option) => (
+                  <li key={option.id}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selectedIssues.includes(option.id)}
+                        onChange={() => toggleIssue(option.id)}
+                      />
+                      <span>
+                        <strong className="small">{option.label}</strong>
+                        {option.detail ? <span className="tiny muted"> — {option.detail}</span> : null}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Field label="توضیح تکمیلی (اختیاری)" hint="در صورت نیاز، بازخورد دستی به موارد انتخابی اضافه می‌شود.">
+              <textarea value={feedback} onChange={(event) => setFeedback(event.target.value)} rows={3} maxLength={4000} />
+            </Field>
+            {composedFeedback ? (
+              <div className="correction-box">
+                <h4>بازخورد نهایی</h4>
+                <pre className="feedback-preview">{composedFeedback}</pre>
+              </div>
+            ) : null}
+            <div className="button-row">
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={requestRevision}
+                disabled={busy || !composedFeedback.trim()}
+              >
+                ثبت درخواست اصلاح و بازتولید
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

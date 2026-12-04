@@ -2,8 +2,6 @@
 
 import { useParams } from "next/navigation";
 
-import { useAuth } from "@/components/auth-provider";
-import { AutomationPolicyPanel } from "@/components/automation-policy-panel";
 import { ActiveAgentHero, PipelineTracePanel } from "@/components/pipeline-trace";
 import { ToolHealthPanel } from "@/components/tool-health-panel";
 import {
@@ -36,7 +34,6 @@ const STAGE_TONE: Record<string, "green" | "amber" | "red" | "sky" | "neutral"> 
 export default function MonitoringPage() {
   const params = useParams<{ cycleId: string }>();
   const cycleId = params.cycleId;
-  const { user } = useAuth();
   const monitoring = useResource<CycleMonitoring>(`monitoring:${cycleId}`, () =>
     apiGet<CycleMonitoring>(`/cycles/${cycleId}/monitoring`),
   );
@@ -179,8 +176,6 @@ export default function MonitoringPage() {
       </div>
 
       <ToolHealthPanel />
-
-      <AutomationPolicyPanel readOnly={!user?.is_admin} />
 
       <Card>
         <p className="muted small">

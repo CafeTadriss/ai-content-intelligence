@@ -228,6 +228,15 @@ class VisualBrief(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     guideline_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("image_guidelines.id", ondelete="SET NULL")
     )
+    # Honest, observable generation state. Providers are synchronous today, so
+    # the UI can only ever observe idle/generating/completed/failed — never a
+    # fabricated percentage or a progress bar that is not backed by a job.
+    generation_status: Mapped[str] = mapped_column(
+        String(24), default="idle", server_default="idle", nullable=False
+    )
+    generation_error: Mapped[str | None] = mapped_column(Text)
+    generation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    generation_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     assets: Mapped[list[ImageAsset]] = relationship(back_populates="visual_brief", cascade="all, delete-orphan")
 

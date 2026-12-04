@@ -52,6 +52,18 @@ ACADEMIC_UNSAFE_TERMS = (
     "بیماری روانی",
 )
 
+# Structured-output keys are English; the reviewer-facing label is Persian.
+FIELD_LABELS = {
+    "hook": "قلاب",
+    "scenes": "صحنه‌ها",
+    "cta": "فراخوان اقدام",
+    "caption": "کپشن",
+    "visual_brief": "بریف تصویری",
+    "presenter_intro": "معرفی مجری",
+    "promise": "وعده",
+    "sections": "بخش‌ها",
+}
+
 
 @dataclass
 class CheckResult:
@@ -219,25 +231,30 @@ class QualityControlService:
     @staticmethod
     def _check_category(item: ContentItem, topic: Topic | None) -> CheckResult:
         if topic is None or topic.category is None:
-            return CheckResult("category", "Correct category", QualityStatus.FAILED.value, "Topic category is missing.")
+            return CheckResult("category", "دسته‌بندی درست", QualityStatus.FAILED.value, "دسته‌بندی موضوع مشخص نیست.")
         if (
             item.channel == ContentChannel.TELEGRAM.value
             and topic.category.content_profile not in {"ai", "academic"}
         ):
             return CheckResult(
                 "category",
-                "Correct category",
+                "دسته‌بندی درست",
                 QualityStatus.FAILED.value,
-                "Telegram content must use the AI or Academic editorial profile.",
+                "محتوای تلگرام باید پروفایل تحریریه‌ی هوش مصنوعی یا آکادمیک داشته باشد.",
             )
-        return CheckResult("category", "Correct category", QualityStatus.PASSED.value)
+        return CheckResult("category", "دسته‌بندی درست", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_channel(item: ContentItem) -> CheckResult:
         allowed = {channel.value for channel in ContentChannel}
         if item.channel not in allowed:
-            return CheckResult("channel", "Correct channel", QualityStatus.FAILED.value, item.channel)
-        return CheckResult("channel", "Correct channel", QualityStatus.PASSED.value)
+            return CheckResult(
+                "channel",
+                "کانال درست",
+                QualityStatus.FAILED.value,
+                f"کانال پشتیبانی‌نشده: {item.channel}",
+            )
+        return CheckResult("channel", "کانال درست", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_language(item: ContentItem) -> CheckResult:
@@ -245,11 +262,11 @@ class QualityControlService:
         if ratio < 0.55:
             return CheckResult(
                 "language",
-                "Persian language",
+                "زبان فارسی",
                 QualityStatus.FAILED.value,
-                f"Persian letter ratio is {ratio:.2f}; at least 0.55 is required.",
+                f"نسبت حروف فارسی {ratio:.2f} است؛ حداقل ۰.۵۵ لازم است.",
             )
-        return CheckResult("language", "Persian language", QualityStatus.PASSED.value)
+        return CheckResult("language", "زبان فارسی", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_tone(item: ContentItem, topic: Topic | None) -> CheckResult:
@@ -266,11 +283,11 @@ class QualityControlService:
         if not any(marker in text for marker in markers):
             return CheckResult(
                 "tone",
-                "Tone and audience address",
+                "لحن و خطاب به مخاطب",
                 QualityStatus.FAILED.value,
-                "The expected audience address was not found.",
+                "خطاب مورد انتظار به مخاطب در متن پیدا نشد.",
             )
-        return CheckResult("tone", "Tone and audience address", QualityStatus.PASSED.value)
+        return CheckResult("tone", "لحن و خطاب به مخاطب", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_length(item: ContentItem) -> CheckResult:
@@ -279,19 +296,19 @@ class QualityControlService:
         words = word_count(body)
         if item.channel == ContentChannel.TELEGRAM.value:
             ok = characters <= 1200
-            detail = f"{characters} characters"
+            detail = f"{characters} نویسه"
         elif item.channel == ContentChannel.INSTAGRAM_REELS.value:
             ok = 400 <= characters <= 3000
-            detail = f"{characters} characters"
+            detail = f"{characters} نویسه"
         elif item.channel == ContentChannel.BLOG.value:
             ok = 1200 <= words <= 2700
-            detail = f"{words} words"
+            detail = f"{words} واژه"
         else:
             ok = 850 <= words <= 1500
-            detail = f"{words} words"
+            detail = f"{words} واژه"
         return CheckResult(
             "length",
-            "Approximate length",
+            "طول تقریبی محتوا",
             QualityStatus.PASSED.value if ok else QualityStatus.FAILED.value,
             detail,
         )
@@ -304,41 +321,41 @@ class QualityControlService:
         if item.channel == ContentChannel.TELEGRAM.value:
             if item.topic and item.topic.category and item.topic.category.content_profile == "academic":
                 if "چراغ مطالعه" not in body:
-                    missing.append("series name")
+                    missing.append("نام مجموعه")
                 if "🌱" not in body:
-                    missing.append("warm closing")
+                    missing.append("پایان‌بندی گرم")
                 if not structured.get("title_options"):
-                    missing.append("title options")
+                    missing.append("گزینه‌های عنوان")
             else:
                 if "🎯" not in body:
-                    missing.append("conclusion marker 🎯")
+                    missing.append("نشانگر نتیجه‌گیری 🎯")
                 if "💡" not in body and "📌" not in body:
-                    missing.append("limitation marker 💡/📌")
+                    missing.append("نشانگر محدودیت 💡/📌")
         elif item.channel == ContentChannel.INSTAGRAM_REELS.value:
             for field_name in ("hook", "scenes", "cta", "caption", "visual_brief"):
                 if not structured.get(field_name):
-                    missing.append(field_name)
+                    missing.append(FIELD_LABELS.get(field_name, field_name))
         elif item.channel == ContentChannel.BLOG.value:
             if "## " not in body:
-                missing.append("H2 headings")
+                missing.append("سرتیترهای H2")
             if "### " not in body:
-                missing.append("H3 headings")
+                missing.append("سرتیترهای H3")
             if "پرسش‌های متداول" not in body:
-                missing.append("FAQ section")
+                missing.append("بخش پرسش‌های متداول")
             if "## منابع" not in body:
-                missing.append("sources section")
+                missing.append("بخش منابع")
         else:
             for field_name in ("hook", "presenter_intro", "promise", "sections", "cta"):
                 if not structured.get(field_name):
-                    missing.append(field_name)
+                    missing.append(FIELD_LABELS.get(field_name, field_name))
         if missing:
             return CheckResult(
                 "template",
-                "Template compliance",
+                "انطباق با قالب کانال",
                 QualityStatus.FAILED.value,
-                "Missing required parts: " + ", ".join(missing),
+                "بخش‌های الزامی جا افتاده‌اند: " + ", ".join(missing),
             )
-        return CheckResult("template", "Template compliance", QualityStatus.PASSED.value)
+        return CheckResult("template", "انطباق با قالب کانال", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_urls(text: str, brief: ResearchBrief | None) -> CheckResult:
@@ -347,29 +364,29 @@ class QualityControlService:
         if invalid:
             return CheckResult(
                 "urls",
-                "URL traceability",
+                "ردیابی نشانی منابع",
                 QualityStatus.FAILED.value,
-                f"Invalid URLs: {invalid[:5]}",
+                f"نشانی‌های نامعتبر: {invalid[:5]}",
             )
         allowed = [str(source.get("url")) for source in (brief.sources or []) if source.get("url")] if brief else []
         unexpected = unexpected_urls(urls, allowed)
         if unexpected:
             return CheckResult(
                 "urls",
-                "URL traceability",
+                "ردیابی نشانی منابع",
                 QualityStatus.FAILED.value,
-                f"URLs not present in the Research Brief: {unexpected[:5]}",
+                f"نشانی‌هایی که در خلاصه‌ی تحقیق نیستند: {unexpected[:5]}",
             )
-        return CheckResult("urls", "URL traceability", QualityStatus.PASSED.value)
+        return CheckResult("urls", "ردیابی نشانی منابع", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_research_fidelity(item: ContentItem, brief: ResearchBrief | None, text: str) -> CheckResult:
         if brief is None:
             return CheckResult(
                 "research",
-                "Research fidelity",
+                "وفاداری به پژوهش",
                 QualityStatus.FAILED.value,
-                "No Research Brief is linked to this item.",
+                "برای این محتوا خلاصه‌ی تحقیق ثبت نشده است.",
             )
         academic_telegram = (
             item.channel == ContentChannel.TELEGRAM.value
@@ -392,18 +409,18 @@ class QualityControlService:
             if not cited & source_urls:
                 return CheckResult(
                     "research",
-                    "Research fidelity",
+                    "وفاداری به پژوهش",
                     QualityStatus.FAILED.value,
-                    "The content does not cite any supplied source URL.",
+                    "محتوا به هیچ‌یک از نشانی منابع ارائه‌شده استناد نمی‌کند.",
                 )
         if not brief.summary or len(brief.summary) < 20:
             return CheckResult(
                 "research",
-                "Research fidelity",
+                "وفاداری به پژوهش",
                 QualityStatus.FAILED.value,
-                "The Research Brief is incomplete.",
+                "خلاصه‌ی تحقیق کامل نیست.",
             )
-        return CheckResult("research", "Research fidelity", QualityStatus.PASSED.value)
+        return CheckResult("research", "وفاداری به پژوهش", QualityStatus.PASSED.value)
 
     def _check_duplicates(self, item: ContentItem) -> CheckResult:
         previous = [
@@ -412,10 +429,10 @@ class QualityControlService:
             if other.channel == item.channel and other.id != item.id and other.body
         ]
         if not previous:
-            return CheckResult("duplicate", "Duplicate content", QualityStatus.PASSED.value)
+            return CheckResult("duplicate", "محتوای تکراری", QualityStatus.PASSED.value)
         current_tokens = self._tokens(item.body)
         if not current_tokens:
-            return CheckResult("duplicate", "Duplicate content", QualityStatus.PASSED.value)
+            return CheckResult("duplicate", "محتوای تکراری", QualityStatus.PASSED.value)
         best_score = 0.0
         best_id: uuid.UUID | None = None
         for other in previous:
@@ -429,15 +446,15 @@ class QualityControlService:
         if best_score >= 0.9:
             return CheckResult(
                 "duplicate",
-                "Duplicate content",
+                "محتوای تکراری",
                 QualityStatus.FAILED.value,
-                f"Jaccard similarity {best_score:.2f} with item {best_id}.",
+                f"شباهت متنی {best_score:.2f} با محتوای {best_id}.",
             )
         return CheckResult(
             "duplicate",
-            "Duplicate content",
+            "محتوای تکراری",
             QualityStatus.PASSED.value,
-            f"Highest similarity {best_score:.2f}.",
+            f"بیشترین شباهت: {best_score:.2f}.",
         )
 
     @staticmethod
@@ -446,11 +463,11 @@ class QualityControlService:
         if found:
             return CheckResult(
                 "claims",
-                "Unsupported or exaggerated claims",
+                "ادعای بدون پشتوانه یا اغراق‌شده",
                 QualityStatus.FAILED.value,
-                "Found exaggerated terms: " + ", ".join(found),
+                "عبارت‌های اغراق‌شده: " + ", ".join(found),
             )
-        return CheckResult("claims", "Unsupported or exaggerated claims", QualityStatus.PASSED.value)
+        return CheckResult("claims", "ادعای بدون پشتوانه یا اغراق‌شده", QualityStatus.PASSED.value)
 
     @staticmethod
     def _check_academic_safety(text: str) -> CheckResult:
@@ -458,11 +475,11 @@ class QualityControlService:
         if found:
             return CheckResult(
                 "academic_safety",
-                "Academic safety",
+                "ایمنی محتوای آکادمیک",
                 QualityStatus.FAILED.value,
-                "Found medical or diagnostic language: " + ", ".join(found),
+                "زبان پزشکی یا تشخیصی: " + ", ".join(found),
             )
-        return CheckResult("academic_safety", "Academic safety", QualityStatus.PASSED.value)
+        return CheckResult("academic_safety", "ایمنی محتوای آکادمیک", QualityStatus.PASSED.value)
 
     @staticmethod
     def _tokens(text: str) -> set[str]:
@@ -471,19 +488,19 @@ class QualityControlService:
     @staticmethod
     def _correction_for(check: CheckResult) -> str:
         mapping = {
-            "language": "Rewrite the content in natural Persian and remove unintended Latin text.",
-            "tone": "Use the channel-specific audience address consistently.",
-            "length": "Adjust the content length to the channel guideline.",
-            "template": "Restore every required section from the channel template.",
-            "urls": "Remove URLs that are not in the Research Brief and keep only valid supplied links.",
-            "research": "Link the item to a complete Research Brief and cite a supplied source.",
-            "duplicate": "Rewrite the item so it is materially different from other items in the channel.",
-            "claims": "Remove guarantees and exaggerated claims; use supported, measured language.",
-            "academic_safety": "Remove diagnostic, treatment or dosage language and keep the content educational.",
-            "category": "Attach the item to the correct category.",
-            "channel": "Attach the item to a supported channel.",
+            "language": "محتوا را به فارسی طبیعی بازنویسی کنید و متن لاتین ناخواسته را حذف کنید.",
+            "tone": "خطاب به مخاطب را مطابق قاعده‌ی هر کانال و به‌صورت یکدست به کار ببرید.",
+            "length": "طول محتوا را با راهنمای کانال هماهنگ کنید.",
+            "template": "همه‌ی بخش‌های الزامی قالب کانال را بازگردانید.",
+            "urls": "نشانی‌هایی را که در خلاصه‌ی تحقیق نیستند حذف کنید و فقط پیوندهای معتبر ارائه‌شده را نگه دارید.",
+            "research": "محتوا را به یک خلاصه‌ی تحقیق کامل متصل کنید و به یکی از منابع ارائه‌شده استناد کنید.",
+            "duplicate": "محتوا را طوری بازنویسی کنید که با سایر محتواهای همین کانال تفاوت معنادار داشته باشد.",
+            "claims": "وعده‌های قطعی و ادعاهای اغراق‌شده را حذف کنید و از زبان سنجیده و مستند استفاده کنید.",
+            "academic_safety": "زبان تشخیص، درمان یا دوز را حذف کنید و محتوا را آموزشی نگه دارید.",
+            "category": "محتوا را به دسته‌بندی درست متصل کنید.",
+            "channel": "محتوا را به یک کانال پشتیبانی‌شده متصل کنید.",
         }
-        return mapping.get(check.id, "Review this check and correct the content.")
+        return mapping.get(check.id, "این بررسی را بازبینی و محتوا را اصلاح کنید.")
 
     # --------------------------------------------------------------- status
 

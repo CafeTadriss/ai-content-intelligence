@@ -24,6 +24,7 @@ import {
   CHANNEL_LABELS,
   faDate,
   faNumber,
+  IMAGE_ASSET_STATUS_LABELS,
   labelOf,
   STATUS_LABELS,
   statusTone,
@@ -36,6 +37,7 @@ import type {
   Page,
   VisualBrief,
 } from "@/lib/types";
+import { VISUAL_GENERATION_LABELS } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 export default function VisualStudioPage() {
@@ -94,7 +96,7 @@ function VisualWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle }) {
   return (
     <>
       <PageHeader
-        eyebrow="VISUAL STUDIO"
+        eyebrow="استودیو تصاویر"
         title="استودیو تصاویر"
         subtitle="بریف بصری، پرامپت تأییدشده، تولید یا بارگذاری تصویر و انتخاب دارایی نهایی."
         actions={
@@ -349,12 +351,36 @@ function VisualItemPanel({
             <div className="inline-between">
               <div className="header-actions">
                 <Badge tone={statusTone(brief.status)}>{labelOf(STATUS_LABELS, brief.status)}</Badge>
+                <Badge
+                  tone={
+                    brief.generation_status === "completed"
+                      ? "green"
+                      : brief.generation_status === "failed"
+                        ? "red"
+                        : brief.generation_status === "running" || brief.generation_status === "queued"
+                          ? "amber"
+                          : "neutral"
+                  }
+                >
+                  {labelOf(VISUAL_GENERATION_LABELS, brief.generation_status)}
+                </Badge>
                 <span className="muted small">
                   {brief.placement} · نسبت {brief.aspect_ratio} · نسخه {faNumber(brief.prompt_version)}
                 </span>
               </div>
               <span className="muted small">{faDate(brief.created_at)}</span>
             </div>
+
+            {brief.generation_status === "failed" && brief.generation_error ? (
+              <InlineAlert tone="error" title="تولید خودکار تصویر ناموفق بود">
+                {brief.generation_error}
+              </InlineAlert>
+            ) : null}
+            {brief.generation_status === "completed" ? (
+              <p className="tiny muted">
+                تولید تصویر در {faDate(brief.generation_completed_at)} تکمیل شد.
+              </p>
+            ) : null}
 
             <Field label="پرامپت تصویر" hint="پرامپت تأییدشده مبنای تولید است.">
               <textarea
@@ -384,7 +410,7 @@ function VisualItemPanel({
                   onClick={() => generate(brief, activePrompt.trim())}
                 >
                   <Wand2 size={15} aria-hidden="true" />
-                  تولید تصویر
+                  {brief.generation_status === "running" ? "در حال تولید…" : "تولید تصویر"}
                 </button>
                 <button
                   type="button"
@@ -435,12 +461,15 @@ function VisualItemPanel({
                 <div className="asset-meta">
                   <div className="inline-between">
                     <Badge tone={asset.status === "selected" || asset.is_selected ? "green" : "neutral"}>
-                      {asset.is_selected ? "انتخاب‌شده" : asset.status}
+                      {asset.is_selected
+                        ? "انتخاب‌شده"
+                        : labelOf(IMAGE_ASSET_STATUS_LABELS, asset.status)}
                     </Badge>
                     <span className="muted small">{faNumber(Math.round(asset.size_bytes / 1024))} KB</span>
                   </div>
                   <p className="tiny muted">
-                    {asset.provider ?? asset.source} · {faDate(asset.created_at)}
+                    {asset.provider ?? (asset.source === "manual_upload" ? "بارگذاری دستی" : "تولیدشده")} ·{" "}
+                    {faDate(asset.created_at)}
                   </p>
                   {canEdit && !asset.is_selected ? (
                     <button type="button" className="button button-small button-ghost" onClick={() => selectAsset(asset)} disabled={busy}>

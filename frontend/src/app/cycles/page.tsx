@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Compass,
   FileText,
+  FolderKanban,
   Layers,
   Loader2,
   Play,
@@ -18,8 +19,10 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
+import { useAuth } from "@/components/auth-provider";
 import { useToast } from "@/components/toast";
 import {
   Badge,
@@ -34,9 +37,9 @@ import {
   SectionCard,
   StatCard,
 } from "@/components/ui";
-import { apiGet, apiPost, errorMessage } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, errorMessage } from "@/lib/api";
 import { CATEGORY_LABELS, faDate, faNumber, labelOf, STATUS_LABELS, statusTone } from "@/lib/format";
-import type { CycleOverview, Page, RuntimeLimits, WorkflowStartResponse } from "@/lib/types";
+import type { Category, CycleOverview, Page, RuntimeLimits, WorkflowStartResponse } from "@/lib/types";
 import { useResource } from "@/lib/use-api";
 
 const STATUS_OPTIONS = [
@@ -58,37 +61,58 @@ const RANGE_OPTIONS = [
 
 export default function CyclesPage() {
   const { push } = useToast();
+  const { can, user } = useAuth();
   const cycles = useResource<Page<CycleOverview>>("cycles:overview", () =>
     apiGet<Page<CycleOverview>>("/cycles/overview", { limit: 100 }),
   );
   const limits = useResource<RuntimeLimits>("runtime-limits", () => apiGet<RuntimeLimits>("/writer-config/limits"));
+  const categories = useResource<Category[]>("cycles:categories", () => apiGet<Category[]>("/categories"));
 
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof STATUS_OPTIONS)[number][0]>("all");
   const [range, setRange] = useState<(typeof RANGE_OPTIONS)[number][0]>("all");
+  const [workspace, setWorkspace] = useState("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const items = cycles.data?.items ?? [];
+  const activeCategories = (categories.data ?? []).filter((category) => category.is_active);
+  const scopedUser = Boolean(user && !user.is_admin);
+  const effectiveCategoryId =
+    categoryId || (activeCategories.length === 1 ? activeCategories[0]?.id ?? "" : "");
+  const workspaceOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cycle of items) {
+      if (cycle.workspace_category_id) {
+        map.set(cycle.workspace_category_id, cycle.workspace_category_name ?? "فضای کاری");
+      }
+    }
+    return Array.from(map.entries());
+  }, [items]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const cutoff = range === "all" ? null : Date.now() - Number(range) * 24 * 60 * 60 * 1000;
     return items.filter((cycle) => {
       if (status !== "all" && cycle.status !== status) return false;
       if (cutoff !== null && new Date(cycle.created_at).getTime() < cutoff) return false;
+      if (workspace !== "all" && cycle.workspace_category_id !== workspace) return false;
       if (!needle) return true;
       return (
         (cycle.name ?? "").toLowerCase().includes(needle) ||
         cycle.id.toLowerCase().includes(needle) ||
-        (cycle.description ?? "").toLowerCase().includes(needle)
+        (cycle.description ?? "").toLowerCase().includes(needle) ||
+        (cycle.workspace_category_name ?? "").toLowerCase().includes(needle)
       );
     });
-  }, [items, query, status, range]);
+  }, [items, query, status, range, workspace]);
 
   const summary = useMemo(
     () => ({
@@ -111,10 +135,15 @@ export default function CyclesPage() {
       const created = await apiPost<CycleOverview>("/cycles", {
         name: name.trim(),
         description: description.trim() || null,
+        category_id: effectiveCategoryId || null,
       });
-      setNotice(`چرخه «${created.name ?? "بدون نام"}» ساخته شد و آماده شروع است.`);
+      const workspaceLabel = created.workspace_category_name
+        ? ` در فضای کاری «${created.workspace_category_name}»`
+        : "";
+      setNotice(`چرخه «${created.name ?? "بدون نام"}»${workspaceLabel} ساخته شد و آماده شروع است.`);
       setName("");
       setDescription("");
+      setCategoryId("");
       setCreateOpen(false);
       cycles.reload();
     } catch (caught) {
@@ -124,13 +153,37 @@ export default function CyclesPage() {
     }
   }
 
+  async function deleteCycle(cycle: CycleOverview) {
+    const label = cycle.name?.trim() || `چرخه ${faDate(cycle.created_at)}`;
+    const confirmed = window.confirm(
+      `حذف «${label}» همه موضوعات، تأییدها، پژوهش‌ها و محتوای این چرخه را پاک می‌کند. این کار برگشت‌پذیر نیست. ادامه می‌دهید؟`,
+    );
+    if (!confirmed) return;
+    setDeleting(cycle.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiDelete(`/cycles/${cycle.id}`);
+      push({ title: "چرخه حذف شد", description: label, tone: "success" });
+      cycles.reload();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function startDiscovery(cycle: CycleOverview) {
     setBusy(cycle.id);
     setError(null);
     setNotice(null);
     try {
       const started = await apiPost<WorkflowStartResponse>(`/cycles/${cycle.id}/discovery/start`);
-      push({ title: "کشف موضوع آغاز شد", description: `وضعیت: ${started.status}`, tone: "success" });
+      push({
+        title: "کشف موضوع آغاز شد",
+        description: `وضعیت: ${labelOf(STATUS_LABELS, started.status)}`,
+        tone: "success",
+      });
       cycles.reload();
     } catch (caught) {
       setError(errorMessage(caught));
@@ -142,7 +195,7 @@ export default function CyclesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONTENT CYCLES"
+        eyebrow="چرخه‌های محتوا"
         title="چرخه‌های محتوا"
         subtitle="هر چرخه یک جریان کامل از ورود منابع تا انتشار است. اهداف از تنظیمات نویسنده خوانده می‌شوند و هیچ عددی در رابط ثابت نیست."
         actions={
@@ -183,6 +236,23 @@ export default function CyclesPage() {
                 maxLength={255}
                 autoFocus
               />
+            </Field>
+            <Field label="فضای کاری (دسته)" hint="چرخه فقط به موضوعات و محتوای همین دسته دسترسی دارد.">
+              <select
+                value={effectiveCategoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+                disabled={activeCategories.length <= 1 && scopedUser}
+              >
+                {!scopedUser ? <option value="">چرخه مشترک (بدون فضای کاری)</option> : null}
+                {activeCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+              {activeCategories.length === 0 ? (
+                <span className="tiny muted">دسته فعالی برای تخصیص وجود ندارد.</span>
+              ) : null}
             </Field>
             <Field label="توضیحات (اختیاری)" hint="هدف یا تمرکز این دور تولید محتوا.">
               <textarea
@@ -244,6 +314,17 @@ export default function CyclesPage() {
           </select>
         </label>
         <label className="cycle-filter">
+          <span className="tiny muted">فضای کاری</span>
+          <select value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
+            <option value="all">همه فضاهای کاری</option>
+            {workspaceOptions.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cycle-filter">
           <span className="tiny muted">بازه زمانی</span>
           <select value={range} onChange={(event) => setRange(event.target.value as typeof range)}>
             {RANGE_OPTIONS.map(([value, label]) => (
@@ -291,6 +372,13 @@ export default function CyclesPage() {
                       <div className="cycle-card-title-row">
                         <h3>{cycle.name?.trim() || `چرخه ${faDate(cycle.created_at)}`}</h3>
                         <Badge tone={statusTone(cycle.status)}>{labelOf(STATUS_LABELS, cycle.status)}</Badge>
+                        {cycle.workspace_category_name ? (
+                          <Badge tone="violet">
+                            {cycle.workspace_category_name}
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">چرخه مشترک</Badge>
+                        )}
                         {stats.pending_actions > 0 ? (
                           <Badge tone="amber">{faNumber(stats.pending_actions)} نیازمند اقدام</Badge>
                         ) : null}
@@ -299,6 +387,13 @@ export default function CyclesPage() {
                         <span className="mono" dir="ltr">#{cycle.id.slice(0, 8)}</span>
                         <span><CalendarClock size={13} aria-hidden="true" /> {faDate(cycle.created_at)}</span>
                         <span><Compass size={13} aria-hidden="true" /> {stats.current_stage}</span>
+                        <span>
+                          <FolderKanban size={13} aria-hidden="true" />{" "}
+                          {cycle.workspace_category_name ?? "چرخه مشترک"}
+                        </span>
+                        {cycle.created_by ? (
+                          <span className="tiny muted">ساخته‌شده توسط {cycle.created_by}</span>
+                        ) : null}
                         {categories.map((slug) => (
                           <span key={slug} className="cycle-category-chip">
                             {CATEGORY_LABELS[slug] ?? slug}
@@ -353,6 +448,22 @@ export default function CyclesPage() {
                     )}
                     {running ? "کشف در حال اجراست" : "شروع کشف"}
                   </button>
+                  {can("content.manage") ? (
+                    <button
+                      type="button"
+                      className="button button-ghost button-small button-danger"
+                      onClick={() => deleteCycle(cycle)}
+                      disabled={deleting === cycle.id || running}
+                      title={running ? "چرخه در حال اجراست و حذف نمی‌شود" : "حذف چرخه"}
+                    >
+                      {deleting === cycle.id ? (
+                        <Loader2 size={14} className="spin" aria-hidden="true" />
+                      ) : (
+                        <Trash2 size={14} aria-hidden="true" />
+                      )}
+                      حذف
+                    </button>
+                  ) : null}
                   {cycle.error_message ? (
                     <span className="cycle-error">
                       <AlertTriangle size={13} aria-hidden="true" /> {cycle.error_message}

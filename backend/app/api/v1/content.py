@@ -49,6 +49,7 @@ from app.schemas.workflows import WorkflowRead, WorkflowStartResponse
 from app.services.content import ContentGenerationService, refresh_package_statuses
 from app.services.dashboard import DashboardService
 from app.services.dispatch import dispatch_workflow
+from app.services.notifications import NotificationService, emit_safely
 from app.services.quality import QualityControlService
 from app.services.workflows import WorkflowService
 
@@ -442,6 +443,34 @@ def review_content_item(
                 "telegram_auto_enqueue_failed",
                 extra={"extra_fields": {"content_item_id": str(item_id)}},
             )
+
+    category_id = item.topic.category_id if item.topic else None
+    if payload.decision == ContentReviewDecision.CHANGES_REQUESTED:
+        emit_safely(
+            lambda: NotificationService(repo.db).notify_roles(
+                ["editor", "reviewer"],
+                kind="content.changes_requested",
+                title="درخواست اصلاح محتوا",
+                body=f"«{item.title or item.topic.title}» نیازمند اصلاح است: {(payload.review_note or '')[:200]}",
+                link=f"/cycles/{item.discovery_cycle_id}/content/{item.id}",
+                category_id=category_id,
+                cycle_id=item.discovery_cycle_id,
+                dedupe_key=f"content-changes:{item.id}:{item.updated_at.isoformat() if item.updated_at else ''}",
+            )
+        )
+    elif payload.decision == ContentReviewDecision.REJECTED:
+        emit_safely(
+            lambda: NotificationService(repo.db).notify_roles(
+                ["editor", "reviewer"],
+                kind="content.rejected",
+                title="محتوا رد شد",
+                body=f"«{item.title or item.topic.title}» در بازبینی رد شد.",
+                link=f"/cycles/{item.discovery_cycle_id}/content/{item.id}",
+                category_id=category_id,
+                cycle_id=item.discovery_cycle_id,
+                dedupe_key=f"content-rejected:{item.id}",
+            )
+        )
     item = repo.get_item(item_id)
     return _item_read(item)  # type: ignore[arg-type]
 

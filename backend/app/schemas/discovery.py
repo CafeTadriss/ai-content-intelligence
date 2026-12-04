@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.discovery import Topic
 from app.schemas.common import ORMModel
@@ -16,6 +16,7 @@ from app.schemas.workflows import WorkflowRead
 class DiscoveryCycleCreate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
+    category_id: uuid.UUID | None = None
     target_ai_count: int | None = Field(default=None, ge=1, le=500)
     target_academic_count: int | None = Field(default=None, ge=1, le=500)
     category_targets: dict[str, int] | None = None
@@ -26,6 +27,10 @@ class DiscoveryCycleRead(ORMModel):
     name: str | None = None
     description: str | None = None
     status: str
+    workspace_category_id: uuid.UUID | None = None
+    workspace_category_slug: str | None = None
+    workspace_category_name: str | None = None
+    created_by: str | None = None
     target_ai_count: int
     target_academic_count: int
     category_targets: dict[str, int] = Field(default_factory=dict)
@@ -34,6 +39,42 @@ class DiscoveryCycleRead(ORMModel):
     error_message: str | None
     extra_metadata: dict[str, Any]
     created_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def _workspace_fields(cls, value: Any) -> Any:
+        """Expose the owner's slug/name from the ORM relationship.
+
+        ``model_validate(cycle)`` is used in several routers, so the mapping is
+        done here instead of in each response builder.
+        """
+
+        if isinstance(value, dict) or not hasattr(value, "id"):
+            return value
+        category = getattr(value, "workspace_category", None)
+        return {
+            **{
+                key: getattr(value, key)
+                for key in (
+                    "id",
+                    "name",
+                    "description",
+                    "status",
+                    "workspace_category_id",
+                    "created_by",
+                    "target_ai_count",
+                    "target_academic_count",
+                    "category_targets",
+                    "started_at",
+                    "completed_at",
+                    "error_message",
+                    "extra_metadata",
+                    "created_at",
+                )
+            },
+            "workspace_category_slug": category.slug if category else None,
+            "workspace_category_name": category.name if category else None,
+        }
 
 
 class CycleStatsRead(BaseModel):
@@ -102,6 +143,7 @@ class TopicRead(BaseModel):
     original_keyword: str | None
     scores: dict[str, float]
     overall_score: float
+    selected_channels: list[str] | None = None
     recommendation_reason: str | None
     content_angle: str | None
     long_form_suitability: str
@@ -126,6 +168,7 @@ class TopicRead(BaseModel):
             original_keyword=(topic.original_keyword.keyword if topic.original_keyword else None),
             scores={key: float(value) for key, value in (topic.scores or {}).items()},
             overall_score=topic.overall_score,
+            selected_channels=topic.selected_channels,
             recommendation_reason=topic.recommendation_reason,
             content_angle=topic.content_angle,
             long_form_suitability=topic.long_form_suitability,

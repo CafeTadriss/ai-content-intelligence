@@ -25,6 +25,9 @@ import {
   faDate,
   faNumber,
   labelOf,
+  PUBLICATION_STATUS_LABELS,
+  QUALITY_DIMENSION_LABELS,
+  STATUS_LABELS,
   statusTone,
 } from "@/lib/format";
 import type {
@@ -580,7 +583,7 @@ function TopicTable({ topics }: { topics: Topic[] }) {
               <td>{faNumber(Math.round(topic.overall_score))}</td>
               <td className="mono tiny">{topic.long_form_suitability}</td>
               <td>
-                <Badge tone={statusTone(topic.status)}>{topic.status}</Badge>
+                <Badge tone={statusTone(topic.status)}>{labelOf(STATUS_LABELS, topic.status)}</Badge>
               </td>
               <td>{faNumber(topic.sources.length)}</td>
             </tr>
@@ -624,7 +627,7 @@ function OpportunitiesTab({ category, cycle }: { category: Category; cycle: Cycl
                   {item.summary ? <p className="muted small">{item.summary}</p> : null}
                   <div className="inline-stats">
                     <span>{faNumber(item.member_count)} موضوع</span>
-                    <span>وضعیت: {item.status}</span>
+                    <span>وضعیت: {labelOf(STATUS_LABELS, item.status)}</span>
                   </div>
                 </Card>
               ))}
@@ -800,11 +803,11 @@ function ContentTable({ items, cycleId }: { items: ContentItem[]; cycleId: strin
               </td>
               <td>{labelOf(CHANNEL_LABELS, item.channel)}</td>
               <td>
-                <Badge tone={statusTone(item.status)}>{item.status}</Badge>
+                <Badge tone={statusTone(item.status)}>{labelOf(STATUS_LABELS, item.status)}</Badge>
               </td>
               <td>
                 <Badge tone={item.publication_status === "published" ? "green" : "neutral"}>
-                  {item.publication_status === "published" ? "منتشرشده" : item.publication_status}
+                  {labelOf(PUBLICATION_STATUS_LABELS, item.publication_status)}
                 </Badge>
               </td>
               <td>
@@ -989,11 +992,11 @@ function PublishingTab({ category, cycle }: { category: Category; cycle: Cycle |
                         </td>
                         <td>{labelOf(CHANNEL_LABELS, item.channel)}</td>
                         <td>
-                          <Badge tone={statusTone(item.status)}>{item.status}</Badge>
+                          <Badge tone={statusTone(item.status)}>{labelOf(STATUS_LABELS, item.status)}</Badge>
                         </td>
                         <td>
                           <Badge tone={item.publication_status === "published" ? "green" : "neutral"}>
-                            {item.publication_status === "published" ? "منتشرشده" : item.publication_status}
+                            {labelOf(PUBLICATION_STATUS_LABELS, item.publication_status)}
                           </Badge>
                         </td>
                         <td className="mono tiny">{item.publication_reference || "—"}</td>
@@ -1016,5 +1019,5 @@ function topFailure(failures: Record<string, number>): string {
   const top = entries[0];
   if (!top) return "بدون خطای تکرارشونده";
   const [dimension, count] = top;
-  return `${dimension} (${faNumber(count)})`;
+  return `${labelOf(QUALITY_DIMENSION_LABELS, dimension)} (${faNumber(count)})`;
 }

@@ -135,6 +135,12 @@ class Settings(BaseSettings):
     research_min_independent_sources: int = 3
     research_require_extracted_source: bool = False
     research_prompt_max_chars: int = 24_000
+    # Output budget for the research brief. The contract caps the brief at
+    # roughly 24 statements of 400 characters; even the worst-case maximum
+    # (~19k characters, tokenised pessimistically at 3 chars/token) fits in
+    # 8000 tokens, whereas the old hardcoded 2500 truncated mid-JSON and failed
+    # the whole run (verified against live runs: finish_reason=length).
+    research_brief_max_output_tokens: int = 8000
     # Shared extraction cache: reuse one fetched page across research runs.
     # A miss or an expired row simply re-fetches, so the cache never becomes
     # an authority. Raw HTML is not stored, only extracted text.

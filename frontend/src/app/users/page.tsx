@@ -26,7 +26,7 @@ export default function UsersPage() {
   return (
     <>
       <PageHeader
-        eyebrow="ADMIN"
+        eyebrow="مدیریت"
         title="مدیریت کاربران"
         subtitle="ساخت حساب، تغییر نقش، محدوده دسته‌ها، فعال/غیرفعال‌سازی و بازنشانی رمز — همه از API واقعی."
         actions={

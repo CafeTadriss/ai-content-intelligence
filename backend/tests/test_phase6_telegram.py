@@ -648,13 +648,14 @@ def test_job_cancel_and_retry_via_api(
     assert retried.json()["status"] == "pending"
 
 
-def test_send_now_is_admin_only(
+def test_send_now_respects_permission_and_category_scope(
     rbac_client, approved_telegram_item, policy, fake_telegram
 ) -> None:
-    """Publishing mutations are admin-only; editors get a read-only view.
+    """Sending needs the approval permission *and* the item's category.
 
-    Category scope still applies to admins, but only the super admin may push a
-    message to the channel.
+    Publishing is permission-based rather than admin-only: an editor may send
+    content in their own workspace, while a manager from another category can
+    neither see nor send the job.
     """
 
     client, tokens, _ = rbac_client
@@ -671,20 +672,26 @@ def test_send_now_is_admin_only(
     )
     assert foreign.status_code == 403
 
+    # The AI editor owns the item's category and holds content.approve, so the
+    # human send is allowed without promoting them to admin.
     editor = client.post(
         f"/api/v1/publishing/jobs/{job_id}/send-now",
         json={"actor": "ai-manager"},
         headers=_headers(tokens["ai"]),
     )
-    assert editor.status_code == 403
+    assert editor.status_code == 200, editor.text
+    assert editor.json()["status"] == "sent"
 
-    allowed = client.post(
+    # Repeating the send is idempotent: the already-sent job is returned and
+    # nothing is posted to Telegram a second time.
+    again = client.post(
         f"/api/v1/publishing/jobs/{job_id}/send-now",
-        json={"actor": "admin"},
-        headers=_headers(tokens["admin"]),
+        json={"actor": "ai-manager"},
+        headers=_headers(tokens["ai"]),
     )
-    assert allowed.status_code == 200
-    assert allowed.json()["status"] == "sent"
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "sent"
+    assert len(fake_telegram.sent) == 1
 
 
 def test_category_scoping_on_jobs(

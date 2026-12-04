@@ -63,6 +63,10 @@ export interface Cycle {
   name: string | null;
   description: string | null;
   status: string;
+  workspace_category_id: string | null;
+  workspace_category_slug: string | null;
+  workspace_category_name: string | null;
+  created_by: string | null;
   target_ai_count: number;
   target_academic_count: number;
   category_targets: Record<string, number>;
@@ -116,6 +120,7 @@ export interface Topic {
   original_keyword: string | null;
   scores: Record<string, number>;
   overall_score: number;
+  selected_channels: string[] | null;
   recommendation_reason: string | null;
   content_angle: string | null;
   long_form_suitability: string;
@@ -156,6 +161,23 @@ export interface ApprovalRead {
   reviewer_id: string;
   review_note: string | null;
   reviewed_at: string;
+}
+
+export interface TopicChannelsResponse {
+  topic_id: string;
+  selected_channels: string[];
+}
+
+export interface TopicDecisionResponse {
+  topic_id: string;
+  status: string;
+  decision: string;
+  selected_channels: string[];
+  research_workflow_id: string | null;
+  generation_workflow_id: string | null;
+  generation_started: boolean;
+  research_started: boolean;
+  note: string | null;
 }
 
 export interface ApprovalStatus {
@@ -941,6 +963,10 @@ export interface VisualBrief {
   approved_by: string | null;
   approved_at: string | null;
   guideline_id: string | null;
+  generation_status: "idle" | "queued" | "running" | "completed" | "failed" | string;
+  generation_error: string | null;
+  generation_started_at: string | null;
+  generation_completed_at: string | null;
   created_at: string;
 }
 
@@ -1276,13 +1302,33 @@ export interface TelegramMessageRead {
   sent_at: string;
 }
 
+export interface PublishingChannelSummary {
+  label_fa: string;
+  delivery: "automatic" | "manual" | "editorial" | string;
+  implemented: boolean;
+  description: string;
+  total: number;
+  sent: number;
+  by_status: Record<string, number>;
+}
+
 export interface PublishingOverview {
   totals: Record<string, number>;
   telegram_by_status: Record<string, number>;
   blog_by_status: Record<string, number>;
+  channels: Record<string, PublishingChannelSummary>;
   policies: PublishingPolicy[];
   telegram_jobs: PublishingJob[];
+  manual_jobs: PublishingJob[];
   blog_articles: BlogPublishingArticle[];
+}
+
+export interface ChannelCapability {
+  channel: string;
+  label_fa: string;
+  delivery: "automatic" | "manual" | "editorial" | string;
+  implemented: boolean;
+  description: string;
 }
 
 export interface BlogPublishingArticle {
@@ -1319,6 +1365,10 @@ export interface PublishingJob {
   category_id: string | null;
   category_slug: string;
   category_name: string;
+  publication_mode: "automatic" | "manual" | string;
+  external_reference: string | null;
+  published_by: string | null;
+  note: string | null;
 }
 
 export interface PublishingJobDetail extends PublishingJob {
@@ -1339,4 +1389,46 @@ export const PUBLISHING_JOB_LABELS: Record<string, string> = {
   sent: "ارسال‌شده",
   failed: "ناموفق",
   cancelled: "لغوشده",
+};
+
+// ------------------------------------------------------------- notifications
+
+export interface Notification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  link: string | null;
+  category_id: string | null;
+  cycle_id: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationList {
+  items: Notification[];
+  total: number;
+  unread: number;
+}
+
+export interface UnreadCount {
+  unread: number;
+}
+
+export interface ReadAllResult {
+  marked: number;
+  unread: number;
+}
+
+export const VISUAL_GENERATION_LABELS: Record<string, string> = {
+  idle: "آماده تولید",
+  queued: "در صف تولید",
+  running: "در حال تولید",
+  completed: "تولید شد",
+  failed: "تولید ناموفق",
+};
+
+export const PUBLICATION_MODE_LABELS: Record<string, string> = {
+  automatic: "خودکار",
+  manual: "تحویل دستی",
 };

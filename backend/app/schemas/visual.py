@@ -55,6 +55,10 @@ class VisualBriefRead(BaseModel):
     approved_by: str | None
     approved_at: datetime | None
     guideline_id: uuid.UUID | None
+    generation_status: str = "idle"
+    generation_error: str | None = None
+    generation_started_at: datetime | None = None
+    generation_completed_at: datetime | None = None
     created_at: datetime
 
 

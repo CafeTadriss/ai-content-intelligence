@@ -61,6 +61,43 @@ export const CATEGORY_LABELS: Record<string, string> = {
   academic: "آکادمیک",
 };
 
+/** Persian labels for the research-brief validation state. */
+export const VALIDATION_STATUS_LABELS: Record<string, string> = {
+  validated: "تأییدشده",
+  needs_review: "نیازمند بازبینی",
+  unvalidated: "اعتبارسنجی‌نشده",
+};
+
+/** Persian labels for the image asset lifecycle. */
+export const IMAGE_ASSET_STATUS_LABELS: Record<string, string> = {
+  ready: "آماده",
+  selected: "انتخاب‌شده",
+  archived: "بایگانی‌شده",
+};
+
+/** Persian labels for persisted publication state. */
+export const PUBLICATION_STATUS_LABELS: Record<string, string> = {
+  unpublished: "منتشرنشده",
+  export_ready: "آماده‌ی خروجی",
+  published: "منتشرشده",
+  publish_failed: "انتشار ناموفق",
+};
+
+/** Persian labels for deterministic QC dimensions. */
+export const QUALITY_DIMENSION_LABELS: Record<string, string> = {
+  language: "زبان فارسی",
+  tone: "لحن و مخاطب",
+  length: "طول محتوا",
+  template: "قالب کانال",
+  urls: "ردیابی نشانی‌ها",
+  research: "وفاداری به پژوهش",
+  duplicate: "محتوای تکراری",
+  claims: "ادعاهای اغراق‌آمیز",
+  academic_safety: "ایمنی آکادمیک",
+  category: "دسته‌بندی",
+  channel: "کانال",
+};
+
 export const LONG_FORM_LABELS: Record<string, string> = {
   high: "مناسب بلندمدت",
   medium: "تا حدی مناسب",

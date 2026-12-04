@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
@@ -128,6 +129,22 @@ _RESEARCH_STOPWORDS = frozenset(
         "بود",
     }
 )
+
+# Sponsored/ad/tracking links observed in organic search results. They are not
+# evidence: extraction of those pages returns marketing copy that floods the
+# research prompt budget and degrades brief quality.
+_AD_URL_MARKERS = (
+    "/aclick?",
+    "msclkid=",
+    "googleadservices.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+)
+
+
+def _is_ad_or_tracking_url(url: str) -> bool:
+    lowered = url.lower()
+    return any(marker in lowered for marker in _AD_URL_MARKERS)
 
 
 @dataclass
@@ -451,11 +468,22 @@ class ResearchService:
             if run is not None:
                 run.status = ResearchRunStatus.FAILED.value
                 run.completed_at = datetime.now(UTC)
-                run.error_message = str(exc)[:2000]
+                # ProviderError carries diagnostic details (HTTP status, body
+                # excerpt, validation issues). Persist them with the message so
+                # a failed run is diagnosable from the workspace alone.
+                details = getattr(exc, "details", None)
+                run.error_message = (
+                    f"{exc} | details: {json.dumps(details, ensure_ascii=False, default=str)[:1800]}"
+                    if details
+                    else str(exc)[:2000]
+                )
             self.db.commit()
             logger.warning(
                 "research_run_failed",
-                extra={"topic_id": str(topic.id), "extra_fields": {"error": str(exc)}},
+                extra={
+                    "topic_id": str(topic.id),
+                    "extra_fields": {"error": str(exc), "details": getattr(exc, "details", None)},
+                },
             )
             raise
 
@@ -583,6 +611,11 @@ class ResearchService:
             if candidate.url in seen_urls:
                 continue
             seen_urls.add(candidate.url)
+            # Single chokepoint for every candidate path (initial gather and
+            # the supplementary round): sponsored ad/tracking links are not
+            # evidence and one of them can flood the prompt budget with junk.
+            if _is_ad_or_tracking_url(candidate.url):
+                continue
             if self.research.find_source(run.id, candidate.url) is not None:
                 continue
 
@@ -920,6 +953,12 @@ class ResearchService:
         for candidate in candidates:
             if not candidate.url.startswith(("http://", "https://")):
                 continue
+            # Defense in depth: search providers can still surface sponsored
+            # ad/tracking links (observed as bing.com/aclick redirects). Their
+            # pages are marketing content, not evidence, and one of them can
+            # consume most of the prompt budget with junk text.
+            if _is_ad_or_tracking_url(candidate.url):
+                continue
             if candidate.url in seen:
                 continue
             seen.add(candidate.url)
@@ -1215,7 +1254,7 @@ class ResearchService:
                     },
                 },
                 temperature=0.2,
-                max_output_tokens=2500,
+                max_output_tokens=self.settings.research_brief_max_output_tokens,
             ),
             context=self._tool_context(topic, workflow),
             provider=lambda pair: getattr(pair[1], "provider", None),

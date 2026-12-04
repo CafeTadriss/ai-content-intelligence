@@ -177,6 +177,12 @@ class ContentGenerationService:
         long_form_topics = self._submitted_selection_topics(cycle_id, SelectionType.LONG_FORM.value)
 
         approved_by_id = {topic.id: topic for topic in approved}
+        for topic in reels_topics:
+            if topic.id not in approved_by_id:
+                raise BusinessRuleError(f"Reels topic '{topic.title}' is not an approved topic in this cycle.")
+        for topic in long_form_topics:
+            if topic.id not in approved_by_id:
+                raise BusinessRuleError(f"Long-form topic '{topic.title}' is not an approved topic in this cycle.")
         briefs: dict[uuid.UUID, ResearchBrief] = {}
         missing: list[str] = []
         for topic in approved:
@@ -192,36 +198,38 @@ class ContentGenerationService:
             )
 
         tasks: list[ContentTask] = []
+        reels_ids = {topic.id for topic in reels_topics}
+        long_form_ids = {topic.id for topic in long_form_topics}
         for topic in approved:
-            tasks.append(ContentTask(topic=topic, channel=ContentChannel.TELEGRAM, brief=briefs[topic.id]))
-
-        for topic in reels_topics:
-            if topic.id not in approved_by_id:
-                raise BusinessRuleError(f"Reels topic '{topic.title}' is not an approved topic in this cycle.")
-            tasks.append(
-                ContentTask(
-                    topic=approved_by_id[topic.id],
-                    channel=ContentChannel.INSTAGRAM_REELS,
-                    brief=briefs[topic.id],
-                )
-            )
-
-        for topic in long_form_topics:
-            if topic.id not in approved_by_id:
-                raise BusinessRuleError(f"Long-form topic '{topic.title}' is not an approved topic in this cycle.")
-            tasks.append(
-                ContentTask(
-                    topic=approved_by_id[topic.id],
-                    channel=ContentChannel.BLOG,
-                    brief=briefs[topic.id],
-                )
-            )
-            tasks.append(
-                ContentTask(topic=approved_by_id[topic.id], channel=ContentChannel.YOUTUBE, brief=briefs[topic.id])
-            )
+            for channel in self._topic_channels(topic, reels_ids, long_form_ids):
+                tasks.append(ContentTask(topic=topic, channel=channel, brief=briefs[topic.id]))
 
         self._validate_plan_counts(cycle_id, tasks)
         return tasks
+
+    @staticmethod
+    def _topic_channels(
+        topic: Topic,
+        reels_ids: set[uuid.UUID],
+        long_form_ids: set[uuid.UUID],
+    ) -> list[ContentChannel]:
+        """Channels for one approved topic.
+
+        An explicit human choice (``selected_channels``) is authoritative. A
+        ``NULL`` value keeps the legacy plan: Telegram for every approved topic
+        plus Reels/Blog/YouTube when the corresponding selection contains it.
+        """
+
+        if topic.selected_channels is not None:
+            wanted = set(topic.selected_channels)
+            return [channel for channel in ContentChannel if channel.value in wanted]
+
+        channels = [ContentChannel.TELEGRAM]
+        if topic.id in reels_ids:
+            channels.append(ContentChannel.INSTAGRAM_REELS)
+        if topic.id in long_form_ids:
+            channels.extend([ContentChannel.BLOG, ContentChannel.YOUTUBE])
+        return channels
 
     def plan_snapshot(self, cycle_id: uuid.UUID, tasks: list[ContentTask]) -> dict[str, Any]:
         """Serialize the derived plan so it can be persisted and inspected."""
@@ -277,13 +285,15 @@ class ContentGenerationService:
         approved = self.topics.list_approved(cycle_id)
         reels_rows = self.selections.list_for_cycle(cycle_id, SelectionType.REELS.value)
         long_form_rows = self.selections.list_for_cycle(cycle_id, SelectionType.LONG_FORM.value)
-        reels = sum(1 for row in reels_rows if row.is_submitted)
-        long_form = sum(1 for row in long_form_rows if row.is_submitted)
+        reels_ids = {row.topic_id for row in reels_rows if row.is_submitted}
+        long_form_ids = {row.topic_id for row in long_form_rows if row.is_submitted}
+        counts: Counter[str] = Counter()
+        for topic in approved:
+            for channel in self._topic_channels(topic, reels_ids, long_form_ids):
+                counts[channel.value] += 1
         return {
-            ContentChannel.TELEGRAM.value: len(approved),
-            ContentChannel.INSTAGRAM_REELS.value: reels,
-            ContentChannel.BLOG.value: long_form,
-            ContentChannel.YOUTUBE.value: long_form,
+            channel.value: counts.get(channel.value, 0)
+            for channel in ContentChannel
         }
 
     def _validate_plan_counts(self, cycle_id: uuid.UUID, tasks: list[ContentTask]) -> None:

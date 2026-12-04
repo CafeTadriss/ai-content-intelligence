@@ -22,6 +22,7 @@ import {
   faDate,
   faNumber,
   labelOf,
+  PUBLICATION_STATUS_LABELS,
   STATUS_LABELS,
   statusTone,
 } from "@/lib/format";
@@ -115,7 +116,7 @@ function LibraryWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle }) 
   return (
     <>
       <PageHeader
-        eyebrow="CONTENT LIBRARY"
+        eyebrow="کتابخانه محتوا"
         title="کتابخانه محتوا"
         subtitle="جست‌وجو، فیلتر و بازبینی همه خروجی‌های کانال‌ها در چرخه انتخاب‌شده."
         actions={
@@ -269,7 +270,7 @@ function LibraryWorkspace({ cycles, cycle }: { cycles: Cycle[]; cycle: Cycle }) 
                         <span className="muted small">بررسی‌نشده</span>
                       )}
                     </td>
-                    <td className="small">{item.publication_status}</td>
+                    <td className="small">{labelOf(PUBLICATION_STATUS_LABELS, item.publication_status)}</td>
                     <td className="small">{faDate(item.updated_at)}</td>
                     <td>
                       <Link className="button button-small button-ghost" href={`/cycles/${cycleId}/content/${item.id}`}>

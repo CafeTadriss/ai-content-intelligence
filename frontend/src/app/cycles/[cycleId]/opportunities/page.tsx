@@ -104,7 +104,7 @@ export default function CycleOpportunitiesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CYCLE OPPORTUNITIES"
+        eyebrow="فرصت‌های چرخه"
         title="فرصت‌های محتوا"
         subtitle="هر فرصت یک خوشه واقعی از موضوعات و منابع مرتبط است؛ امتیاز، اعضا و منبع هر مورد قابل بررسی است."
         actions={

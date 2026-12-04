@@ -127,6 +127,18 @@ class WorkflowService:
         # without overwriting a cycle that has already produced topics.
         if cycle.status == DiscoveryCycleStatus.PENDING.value and not self.topics.list_for_cycle(cycle_id):
             targets = RuntimeSettingsService(self.db).discovery_targets()
+            if cycle.workspace_category_id is not None:
+                from app.models.catalog import Category
+
+                owner = self.db.get(Category, cycle.workspace_category_id)
+                if owner is not None:
+                    # A workspace cycle never fans out into another category.
+                    targets = {
+                        owner.slug: targets.get(
+                            owner.slug,
+                            RuntimeSettingsService(self.db).get("discovery_target_default"),
+                        )
+                    }
             cycle.category_targets = targets
             cycle.target_ai_count = targets.get("ai", cycle.target_ai_count)
             cycle.target_academic_count = targets.get("academic", cycle.target_academic_count)
@@ -237,6 +249,42 @@ class WorkflowService:
         )
         self.db.commit()
         return workflow
+
+    def auto_advance_after_research(self, cycle_id: uuid.UUID) -> WorkflowRun | None:
+        """Start generation after research when humans chose channels explicitly.
+
+        Quick topic decisions persist ``topics.selected_channels``; once every
+        approved topic has a brief, generation can start without another click.
+        Legacy cycles (no explicit channel list) keep the existing selection
+        gate, so batch-approval behaviour is unchanged.
+        """
+
+        approved = self.topics.list_approved(cycle_id)
+        if not approved:
+            return None
+        from app.repositories.research import ResearchRepository
+
+        research = ResearchRepository(self.db)
+        if any(research.latest_brief_for_topic(topic.id) is None for topic in approved):
+            return None
+        if not any(topic.selected_channels for topic in approved):
+            return None
+        latest = self.workflows.latest_for(
+            workflow_type=WorkflowType.CONTENT_GENERATION.value,
+            cycle_id=cycle_id,
+        )
+        if latest is not None and latest.status in (
+            WorkflowStatus.PENDING.value,
+            WorkflowStatus.RUNNING.value,
+            WorkflowStatus.COMPLETED.value,
+            WorkflowStatus.PARTIAL.value,
+        ):
+            return None
+        try:
+            return self.enqueue_content_generation(cycle_id)
+        except (BusinessRuleError, ConflictError):
+            self.db.rollback()
+            return None
 
     def _selections_ready(self, cycle_id: uuid.UUID) -> bool:
         """True when no further selection work is pending for this cycle.
@@ -408,6 +456,31 @@ def execute_discovery_workflow(workflow_id: uuid.UUID) -> None:
         )
         try:
             DiscoveryService(db, provider, settings=settings).execute(workflow)
+            refreshed = workflows.get(workflow_id)
+            if (
+                refreshed is not None
+                and refreshed.status
+                in (WorkflowStatus.COMPLETED.value, WorkflowStatus.PARTIAL.value)
+                and refreshed.discovery_cycle_id is not None
+            ):
+                from app.services.notifications import NotificationService, emit_safely
+
+                finished_cycle = DiscoveryCycleRepository(db).get(refreshed.discovery_cycle_id)
+                emit_safely(
+                    lambda: NotificationService(db).notify_roles(
+                        ["editor", "reviewer"],
+                        kind="discovery.completed",
+                        title="کشف موضوعات آماده بازبینی است",
+                        body=(
+                            f"چرخه «{finished_cycle.name if finished_cycle and finished_cycle.name else 'بدون نام'}» "
+                            "موضوعات پیشنهادی را تولید کرد. تأیید یا رد موضوعات را انجام دهید."
+                        ),
+                        link=f"/cycles/{refreshed.discovery_cycle_id}/topics",
+                        category_id=finished_cycle.workspace_category_id if finished_cycle else None,
+                        cycle_id=refreshed.discovery_cycle_id,
+                        dedupe_key=f"discovery-completed:{refreshed.discovery_cycle_id}",
+                    )
+                )
         except WorkflowCancelled:
             db.rollback()
             _finalize_cancelled(db, workflows, workflow_id)
@@ -483,6 +556,41 @@ def execute_research_workflow(workflow_id: uuid.UUID) -> None:
                 workflow,
                 force=force,
             )
+            # Quick topic decisions persist explicit channels. When research is
+            # the only remaining prerequisite, continue into generation rather
+            # than waiting for another manual click.
+            refreshed = workflows.get(workflow_id)
+            if (
+                refreshed is not None
+                and refreshed.status in (WorkflowStatus.COMPLETED.value, WorkflowStatus.PARTIAL.value)
+                and refreshed.discovery_cycle_id is not None
+            ):
+                generation = WorkflowService(db).auto_advance_after_research(
+                    refreshed.discovery_cycle_id
+                )
+                if generation is not None and settings.workflow_execution_mode != "worker":
+                    execute_content_generation_workflow(generation.id)
+            if (
+                refreshed is not None
+                and refreshed.status
+                in (WorkflowStatus.COMPLETED.value, WorkflowStatus.PARTIAL.value)
+                and refreshed.discovery_cycle_id is not None
+            ):
+                from app.services.notifications import NotificationService, emit_safely
+
+                cycle_row = DiscoveryCycleRepository(db).get(refreshed.discovery_cycle_id)
+                emit_safely(
+                    lambda: NotificationService(db).notify_roles(
+                        ["editor", "reviewer"],
+                        kind="research.completed",
+                        title="پژوهش تکمیل شد",
+                        body="خلاصه‌های تحقیق آماده‌اند و مرحله تولید محتوا می‌تواند آغاز شود.",
+                        link=f"/cycles/{refreshed.discovery_cycle_id}/research",
+                        category_id=cycle_row.workspace_category_id if cycle_row else None,
+                        cycle_id=refreshed.discovery_cycle_id,
+                        dedupe_key=f"research-completed:{refreshed.id}",
+                    )
+                )
         except WorkflowCancelled:
             db.rollback()
             _finalize_cancelled(db, workflows, workflow_id)
@@ -607,6 +715,26 @@ def execute_content_generation_workflow(workflow_id: uuid.UUID) -> None:
             db.commit()
             logger.exception("content_workflow_failed", extra={"workflow_id": str(workflow_id)})
             return
+
+        from app.services.notifications import NotificationService, emit_safely
+
+        cycle_row = DiscoveryCycleRepository(db).get(workflow.discovery_cycle_id)
+        needs_review = result.status == WorkflowStatus.PARTIAL.value or result.counts.get("failed", 0) > 0
+        emit_safely(
+            lambda: NotificationService(db).notify_roles(
+                ["editor", "reviewer"],
+                kind="content.generation_completed" if not needs_review else "content.review_needed",
+                title="تولید محتوا تکمیل شد" if not needs_review else "محتوا نیازمند بازبینی است",
+                body=(
+                    f"{result.counts.get('generated', 0)} مورد تولید شد و "
+                    f"{result.counts.get('failed', 0)} مورد ناموفق بود."
+                ),
+                link=f"/cycles/{workflow.discovery_cycle_id}/content",
+                category_id=cycle_row.workspace_category_id if cycle_row else None,
+                cycle_id=workflow.discovery_cycle_id,
+                dedupe_key=f"content-generated:{workflow.id}",
+            )
+        )
         _auto_quality_after_generation(db, workflow, result)
 
 
@@ -640,10 +768,27 @@ def execute_quality_check_workflow(workflow_id: uuid.UUID) -> None:
         force = bool((workflow.extra_metadata or {}).get("force"))
         try:
             service = QualityControlService(db, settings=get_settings())
-            service.run_cycle(
+            qc_result = service.run_cycle(
                 workflow.discovery_cycle_id,  # type: ignore[arg-type]
                 workflow,
                 force=force,
+            )
+            from app.services.notifications import NotificationService, emit_safely
+
+            qc_cycle = DiscoveryCycleRepository(db).get(workflow.discovery_cycle_id)
+            emit_safely(
+                lambda: NotificationService(db).notify_roles(
+                    ["editor", "reviewer"],
+                    kind="quality.completed",
+                    title="کنترل کیفیت انجام شد",
+                    body=(
+                        f"{qc_result.passed} مورد بدون ایراد و {qc_result.failed} مورد نیازمند اصلاح است."
+                    ),
+                    link=f"/cycles/{workflow.discovery_cycle_id}/quality",
+                    category_id=qc_cycle.workspace_category_id if qc_cycle else None,
+                    cycle_id=workflow.discovery_cycle_id,
+                    dedupe_key=f"quality-completed:{workflow.id}",
+                )
             )
         except WorkflowCancelled:
             db.rollback()

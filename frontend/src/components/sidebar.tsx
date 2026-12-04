@@ -5,12 +5,9 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import {
   Activity,
-  Compass,
-  FileSearch,
   GraduationCap,
   Image as ImageIcon,
   LayoutDashboard,
-  Library,
   PanelRightClose,
   PanelRightOpen,
   PenTool,
@@ -18,9 +15,7 @@ import {
   Rss,
   Send,
   ShieldCheck,
-  Sparkles,
   Tags,
-  Upload,
   Users,
   X,
   type LucideIcon,
@@ -49,17 +44,11 @@ const GROUPS: NavGroup[] = [
     links: [
       { href: "/", label: "داشبورد", icon: LayoutDashboard },
       { href: "/cycles", label: "چرخه‌های محتوا", icon: RefreshCw },
-      { href: "/discovery", label: "کشف موضوعات", icon: Compass },
-      { href: "/sources", label: "منابع ورودی", icon: Rss },
-      { href: "/opportunities", label: "فرصت‌های محتوا", icon: Sparkles },
-      { href: "/inputs", label: "ورودی دستی چندمنبعی", icon: Upload, requires: "editor" },
     ],
   },
   {
     title: "مدیریت محتوا",
     links: [
-      { href: "/library", label: "کتابخانه محتوا", icon: Library },
-      { href: "/research", label: "پژوهش‌ها", icon: FileSearch },
       { href: "/visual-studio", label: "استودیو تصاویر", icon: ImageIcon },
       { href: "/editorial-qc", label: "بازبینی و کنترل کیفیت", icon: ShieldCheck, requires: "reviewer" },
     ],
@@ -126,7 +115,7 @@ export function Sidebar() {
           </span>
           <span className="brand-copy">
             <strong>CaféTadris</strong>
-            <small>هوش محتوا · Content Intelligence</small>
+            <small>سامانه هوشمند تولید محتوا</small>
           </span>
         </Link>
         <button

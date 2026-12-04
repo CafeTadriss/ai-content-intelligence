@@ -94,7 +94,7 @@ export default function DashboardPage() {
     return (
       <>
         <PageHeader
-          eyebrow="WORKSPACE OVERVIEW"
+          eyebrow="نمای کلی فضای کاری"
           title="داشبورد هفتگی"
           subtitle="هنوز چرخه‌ای ساخته نشده است. برای شروع، اولین چرخه تولید محتوا را بسازید."
         />
@@ -287,7 +287,7 @@ function CycleDashboard({
   return (
     <>
       <PageHeader
-        eyebrow="WORKSPACE OVERVIEW"
+        eyebrow="نمای کلی فضای کاری"
         title="داشبورد هفتگی"
         subtitle={`نمای زنده تولید محتوا · ${faDate(cycle.created_at)}`}
         actions={
